@@ -58,6 +58,7 @@ class ParentController extends Controller
             $childClasses = $store->getStudentClasses($data, $cid);
             $classIds = array_column($childClasses, 'id');
             $childGrades = $store->getStudentGrades($data, $cid);
+            usort($childGrades, fn ($a, $b) => strcmp($b['graded_at'] ?? '', $a['graded_at'] ?? ''));
             $risk = $store->evaluateStudentRisk($data, $cid);
 
             $subsByAsg = [];
@@ -78,12 +79,14 @@ class ParentController extends Controller
                     'score' => $gradesByAsg[$a['id']] ?? null,
                 ]);
             }, array_filter($data['assignments'], fn ($a) => in_array($a['class_id'], $classIds, true))));
+            usort($childAssignments, fn ($a, $b) => strcmp($a['due_date'] ?? '', $b['due_date'] ?? ''));
 
             $childAttendance = array_values(array_map(function ($att) use ($classesById) {
                 return array_merge($att, [
                     'class_name' => $classesById[$att['class_id']]['name'] ?? '-',
                 ]);
-            }, array_reverse(array_filter($data['attendance'], fn ($a) => $a['student_id'] === $cid))));
+            }, array_filter($data['attendance'], fn ($a) => $a['student_id'] === $cid)));
+            usort($childAttendance, fn ($a, $b) => strcmp(($b['date'] ?? '').' '.($b['time'] ?? '00:00'), ($a['date'] ?? '').' '.($a['time'] ?? '00:00')));
 
             $visibleStatuses = ['approved', 'escalated'];
             $childReports = array_values(array_map(function ($r) use ($classesById) {
@@ -91,10 +94,14 @@ class ParentController extends Controller
                     'class_name' => $classesById[$r['class_id']]['name'] ?? '-',
                     'time_human' => Carbon::parse($r['verified_at'] ?? $r['escalated_at'] ?? $r['created_at'])->diffForHumans(),
                 ]);
-            }, array_reverse(array_filter(
+            }, array_filter(
                 $data['reports'],
                 fn ($r) => $r['student_id'] === $cid && in_array($r['status'], $visibleStatuses, true)
-            ))));
+            )));
+            usort($childReports, fn ($a, $b) => strcmp(
+                $b['verified_at'] ?? $b['escalated_at'] ?? $b['created_at'] ?? '',
+                $a['verified_at'] ?? $a['escalated_at'] ?? $a['created_at'] ?? ''
+            ));
 
             // Priority unread message for top of Home
             foreach ($childReports as $rep) {
@@ -114,9 +121,10 @@ class ParentController extends Controller
 
             $dynamicNudges = $store->buildDynamicParentNudges($data, $cid, $childReports);
 
+            $chartGrades = array_reverse($childGrades); // chronological for chart
             $gradeChart = [
-                'labels' => array_map(fn ($g) => Str::limit($g['assignment_title'], 18), $childGrades),
-                'scores' => array_map(fn ($g) => (int) $g['score'], $childGrades),
+                'labels' => array_map(fn ($g) => Str::limit($g['assignment_title'], 18), $chartGrades),
+                'scores' => array_map(fn ($g) => (int) $g['score'], $chartGrades),
                 'kkm' => 75,
             ];
             $attChart = $store->buildAttendanceSeries($data, $cid);

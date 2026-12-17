@@ -17,6 +17,11 @@ class TeacherController extends Controller
         $teacher = $store->findUserById($sessionUser['id']) ?? $sessionUser;
 
         $activeTab = $request->query('tab', 'overview');
+        $tabAliases = ['grades' => 'classes', 'analytics' => 'verification'];
+        $activeTab = $tabAliases[$activeTab] ?? $activeTab;
+        if (!in_array($activeTab, ['overview', 'verification', 'classes', 'monitoring'], true)) {
+            $activeTab = 'overview';
+        }
         $classes = array_values(array_filter(
             $data['classes'],
             fn ($c) => $c['teacher_id'] === $teacher['id'] || $teacher['id'] === 't_budi01'
@@ -165,21 +170,24 @@ class TeacherController extends Controller
                 'kkm' => (int) ($asg['kkm'] ?? 75),
                 'class_name' => $cls['name'] ?? '-',
             ]);
-        }, array_reverse($data['grades']));
+        }, $data['grades']);
+        usort($grades, fn ($a, $b) => strcmp($b['graded_at'] ?? '', $a['graded_at'] ?? ''));
 
         $attendance = array_map(function ($a) use ($usersById, $classesById) {
             return array_merge($a, [
                 'student_name' => $usersById[$a['student_id']]['name'] ?? 'Siswa',
                 'class_name' => $classesById[$a['class_id']]['name'] ?? '-',
             ]);
-        }, array_reverse($data['attendance']));
+        }, $data['attendance']);
+        usort($attendance, fn ($a, $b) => strcmp(($b['date'] ?? '').' '.($b['time'] ?? '00:00'), ($a['date'] ?? '').' '.($a['time'] ?? '00:00')));
 
         $participation = array_map(function ($p) use ($usersById, $classesById) {
             return array_merge($p, [
                 'student_name' => $usersById[$p['student_id']]['name'] ?? 'Siswa',
                 'class_name' => $classesById[$p['class_id']]['name'] ?? '-',
             ]);
-        }, array_reverse($data['participation'] ?? []));
+        }, $data['participation'] ?? []);
+        usort($participation, fn ($a, $b) => strcmp($b['recorded_at'] ?? '', $a['recorded_at'] ?? ''));
 
         $reflections = array_map(function ($r) use ($usersById, $classesById) {
             return array_merge($r, [
@@ -187,14 +195,19 @@ class TeacherController extends Controller
                 'class_name' => $classesById[$r['class_id']]['name'] ?? '-',
                 'time_human' => Carbon::parse($r['created_at'])->diffForHumans(),
             ]);
-        }, array_reverse($data['reflections']));
+        }, $data['reflections']);
+        usort($reflections, fn ($a, $b) => strcmp($b['created_at'] ?? '', $a['created_at'] ?? ''));
 
         $submissions = array_map(function ($s) use ($usersById, $assignmentsById) {
             return array_merge($s, [
                 'student_name' => $usersById[$s['student_id']]['name'] ?? 'Siswa',
                 'assignment_title' => $assignmentsById[$s['assignment_id']]['title'] ?? '-',
             ]);
-        }, array_reverse($data['submissions'] ?? []));
+        }, $data['submissions'] ?? []);
+        usort($submissions, fn ($a, $b) => strcmp($b['submitted_at'] ?? ($b['created_at'] ?? ''), $a['submitted_at'] ?? ($a['created_at'] ?? '')));
+
+        $assignments = $data['assignments'];
+        usort($assignments, fn ($a, $b) => strcmp($a['due_date'] ?? '', $b['due_date'] ?? ''));
 
         return view('teacher.dashboard', [
             'teacher' => $teacher,
@@ -211,7 +224,7 @@ class TeacherController extends Controller
             'drillAttChart' => $drillAttChart,
             'studentReports' => $studentReports,
             'allReports' => $reports,
-            'assignments' => $data['assignments'],
+            'assignments' => $assignments,
             'grades' => $grades,
             'attendance' => $attendance,
             'participation' => $participation,
@@ -325,7 +338,7 @@ class TeacherController extends Controller
 
         $store->write($data);
 
-        return redirect()->route('teacher.dashboard', ['tab' => 'grades'])
+        return redirect()->route('teacher.dashboard', ['tab' => 'classes'])
             ->with('success', 'Tugas dan tenggat diteruskan ke Student Hub.');
     }
 
@@ -390,7 +403,7 @@ class TeacherController extends Controller
                 "Kehadiran tercatat {$risk['attendance_rate']}% dengan partisipasi {$risk['participation_score']}.",
                 $risk['risk_level']
             );
-            $extraMsg = ' Draf analisis risiko masuk ke Analytics & Verification.';
+            $extraMsg = ' Draf analisis risiko masuk ke antrean Verifikasi Risiko.';
         }
 
         $store->write($data);

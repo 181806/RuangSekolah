@@ -1,253 +1,420 @@
 @extends('layouts.app')
 
 @section('title', 'Student Hub — RuangSekolah SMK 1')
+@section('meta_description', 'Student Hub RuangSekolah: Smart Attendance, Smart Scheduler, progres tugas, nilai, dan Reflection Check-in.')
+
+@php
+    $tab = in_array($activeTab, ['today', 'tasks', 'feedback'], true) ? $activeTab : 'today';
+    $today = \Carbon\Carbon::today();
+    $pendingClasses = array_values(array_filter($classes, fn ($c) => !in_array($c['id'], $checkedInTodayClassIds, true)));
+    $attBadge = fn ($s) => match ($s) { 'Hadir' => 'rs-badge-success', 'Izin', 'Sakit' => 'rs-badge-warning', 'Alpha' => 'rs-badge-danger', default => 'rs-badge-neutral' };
+    $stages = ['Belum Mulai', 'Dikerjakan', 'Selesai'];
+    $gradedCount = count($grades);
+    $tuntasCount = count(array_filter($grades, fn ($g) => (int) $g['score'] >= 75));
+    $hasAttChart = !empty($attChart['labels'] ?? []);
+@endphp
 
 @section('content')
-<div class="min-h-screen bg-slate-50 pb-16">
-    <!-- Topbar -->
-    <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-blue-100">
-        <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-            <a href="{{ route('landing') }}" class="flex items-center gap-2.5">
-                <div class="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-extrabold">R</div>
-                <div>
-                    <div class="font-extrabold text-slate-900 text-sm leading-none">RuangSekolah</div>
-                    <div class="text-[10px] text-emerald-600 font-bold uppercase tracking-wider mt-0.5">Student Hub &middot; SMK 1</div>
-                </div>
+<div class="min-h-screen pb-16">
+    {{-- Header --}}
+    <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/70">
+        <div class="w-full max-w-[1440px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
+            <a href="{{ route('landing') }}" class="flex items-center gap-3 min-w-0">
+                <img src="{{ asset('images/logo-ruangsekolah.png') }}" alt="RuangSekolah" class="h-9 sm:h-10 w-auto object-contain">
+                <span class="hidden sm:inline border-l border-slate-200 pl-3 text-xs font-medium text-slate-500">SMK 1 &middot; Student Hub</span>
             </a>
 
-            <div class="flex items-center gap-3">
+            <div class="flex items-center gap-2 sm:gap-3">
                 @if (!empty($student['parent_link_code']))
-                    <div class="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs">
-                        <span class="text-amber-800 font-semibold">Parent Code:</span>
-                        <strong class="font-mono-code text-slate-900">{{ $student['parent_link_code'] }}</strong>
-                        <button type="button" onclick="copyText('{{ $student['parent_link_code'] }}', this)" class="px-2 py-0.5 rounded bg-white border border-amber-300 text-[11px] font-bold text-amber-900">Copy</button>
+                    <div class="hidden md:flex items-center gap-2 pl-3 pr-1.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                        <span class="text-slate-500 font-medium">Kode Orang Tua</span>
+                        <strong class="num font-mono text-slate-900">{{ $student['parent_link_code'] }}</strong>
+                        <button type="button" onclick="copyText('{{ $student['parent_link_code'] }}', this)" class="rs-btn rs-btn-ghost rs-btn-sm">Salin</button>
                     </div>
                 @endif
+                <button type="button" id="btn-open-join" onclick="openModal('modal-join-class')" class="rs-btn rs-btn-primary rs-btn-sm">+ Gabung Kelas</button>
                 <form action="{{ route('auth.logout') }}" method="POST">@csrf
-                    <button type="submit" class="px-3.5 py-1.5 rounded-xl border border-blue-200 text-xs font-bold text-blue-700 hover:bg-blue-50">Keluar</button>
+                    <button type="submit" id="btn-logout" class="rs-btn rs-btn-outline rs-btn-sm">Keluar</button>
                 </form>
             </div>
         </div>
     </header>
 
-    <main class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
-        <!-- Greeting + Tabs -->
-        <div class="bg-white p-5 rounded-2xl border border-blue-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <main class="w-full max-w-[1440px] mx-auto px-5 sm:px-8 pt-8 space-y-6">
+        {{-- Greeting + stat strip --}}
+        <section class="flex flex-col lg:flex-row lg:items-end justify-between gap-5 rs-fade-up">
             <div>
-                <h1 class="text-xl font-extrabold text-slate-900">Halo, {{ $student['name'] }}</h1>
-                <div class="flex flex-wrap gap-2 mt-3">
-                    <a href="{{ route('student.dashboard', ['tab' => 'overview']) }}" class="px-4 py-1.5 rounded-xl text-xs font-bold {{ $activeTab === 'overview' ? 'bg-blue-600 text-white' : 'bg-blue-50 text-blue-700' }}">Overview &amp; Smart Schedule</a>
-                    <a href="{{ route('student.dashboard', ['tab' => 'tasks']) }}" class="px-4 py-1.5 rounded-xl text-xs font-bold {{ $activeTab === 'tasks' ? 'bg-blue-600 text-white' : 'bg-blue-50 text-blue-700' }}">Tasks &amp; Grades</a>
-                    <a href="{{ route('student.dashboard', ['tab' => 'attendance']) }}" class="px-4 py-1.5 rounded-xl text-xs font-bold {{ $activeTab === 'attendance' ? 'bg-blue-600 text-white' : 'bg-blue-50 text-blue-700' }}">Smart Attendance &amp; Reflection</a>
+                <span class="rs-label">Student Hub</span>
+                <h1 class="rs-page-title mt-1">Halo, {{ $student['name'] }}</h1>
+            </div>
+            <div class="grid grid-cols-3 gap-3 sm:gap-5 w-full lg:w-auto">
+                <div class="rs-card px-5 py-4">
+                    <div class="rs-label">Rata-rata Nilai</div>
+                    <div class="rs-stat-value num {{ $metrics['avg_score'] >= 75 ? 'text-brand' : 'text-rose-600' }}">{{ $metrics['avg_score'] }}</div>
+                </div>
+                <div class="rs-card px-5 py-4">
+                    <div class="rs-label">Kehadiran</div>
+                    <div class="rs-stat-value num text-emerald-600">{{ $metrics['attendance_rate'] }}%</div>
+                </div>
+                <div class="rs-card px-5 py-4">
+                    <div class="rs-label">Tugas Selesai</div>
+                    <div class="rs-stat-value num text-slate-900">{{ $metrics['completed_tasks'] }}<span class="text-slate-400 text-base">/{{ $metrics['total_tasks'] }}</span></div>
                 </div>
             </div>
+        </section>
 
-            <form action="{{ route('student.classes.join') }}" method="POST" class="flex items-center gap-2 shrink-0">
-                @csrf
-                <input type="text" name="class_code" required placeholder="Join Class (RS-XXXX)" class="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-mono-code uppercase w-44">
-                <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold">+ Join</button>
-            </form>
-        </div>
+        {{-- Tabs --}}
+        <nav class="flex flex-wrap gap-2 border-b border-slate-200/70 pb-px" role="tablist">
+            <a href="{{ route('student.dashboard', ['tab' => 'today']) }}" id="tab-today" role="tab" class="rs-tab" data-tab-btn="student" data-tab="today" aria-selected="{{ $tab === 'today' ? 'true' : 'false' }}" onclick="event.preventDefault(); rsSwitchTab('student','today')">Hari Ini</a>
+            <a href="{{ route('student.dashboard', ['tab' => 'tasks']) }}" id="tab-tasks" role="tab" class="rs-tab" data-tab-btn="student" data-tab="tasks" aria-selected="{{ $tab === 'tasks' ? 'true' : 'false' }}" onclick="event.preventDefault(); rsSwitchTab('student','tasks')">Tugas &amp; Nilai</a>
+            <a href="{{ route('student.dashboard', ['tab' => 'feedback']) }}" id="tab-feedback" role="tab" class="rs-tab" data-tab-btn="student" data-tab="feedback" aria-selected="{{ $tab === 'feedback' ? 'true' : 'false' }}" onclick="event.preventDefault(); rsSwitchTab('student','feedback')">
+                Masukan &amp; Refleksi
+                @if (count($reports) > 0)<span class="rs-tab-count num">{{ count($reports) }}</span>@endif
+            </a>
+        </nav>
 
-        @if ($activeTab === 'overview')
-            <!-- KPI Row -->
-            <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div class="bg-white p-5 rounded-2xl border border-blue-100">
-                    <div class="text-xs font-bold text-slate-500">Average Score</div>
-                    <div class="text-2xl font-extrabold font-mono-code {{ $metrics['avg_score'] >= 75 ? 'text-blue-700' : 'text-rose-600' }} mt-1">{{ $metrics['avg_score'] }}</div>
-                </div>
-                <div class="bg-white p-5 rounded-2xl border border-emerald-100">
-                    <div class="text-xs font-bold text-slate-500">Attendance Rate</div>
-                    <div class="text-2xl font-extrabold font-mono-code text-emerald-600 mt-1">{{ $metrics['attendance_rate'] }}%</div>
-                </div>
-                <div class="bg-white p-5 rounded-2xl border border-blue-100">
-                    <div class="text-xs font-bold text-slate-500">Task Progress</div>
-                    <div class="text-2xl font-extrabold font-mono-code text-slate-900 mt-1">{{ $metrics['completed_tasks'] }}/{{ $metrics['total_tasks'] }}</div>
-                </div>
-                <div class="bg-white p-5 rounded-2xl border border-amber-200 bg-amber-50/30">
-                    <div class="text-xs font-bold text-amber-800">Teacher Reports</div>
-                    <div class="text-2xl font-extrabold font-mono-code text-amber-700 mt-1">{{ count($reports) }}</div>
-                </div>
-            </div>
-
-            <!-- Teacher-Verified Reports for Student -->
-            @if (count($reports) > 0)
-                <div class="bg-white p-6 rounded-2xl border border-blue-100 space-y-4">
-                    <h2 class="text-sm font-extrabold text-slate-900">Teacher-Verified Feedback &amp; Recommendations</h2>
-                    <div class="grid md:grid-cols-2 gap-4">
-                        @foreach ($reports as $rep)
-                            <div class="p-4 rounded-xl bg-blue-50/50 border border-blue-100 space-y-2 text-xs">
-                                <div class="flex items-center justify-between gap-2">
-                                    <span class="px-2.5 py-0.5 rounded-full font-bold {{ $rep['status'] === 'approved' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700' }}">{{ $rep['status_label'] }}</span>
-                                    <span class="text-slate-400">{{ $rep['time_human'] }}</span>
-                                </div>
-                                <div class="text-sm font-extrabold text-slate-900">{{ $rep['title'] }}</div>
-                                <div><strong>Pesan:</strong> {{ $rep['message'] }}</div>
-                                <div><strong>Langkah Belajar:</strong> {{ $rep['action_steps'] }}</div>
-                                <div><strong>Tujuan:</strong> {{ $rep['goal'] }}</div>
-                            </div>
-                        @endforeach
-                    </div>
-                </div>
-            @endif
-
-            <!-- Smart Scheduler + Charts -->
+        {{-- ============ TAB: HARI INI ============ --}}
+        <section data-tab-panel="student" data-tab="today" class="{{ $tab === 'today' ? '' : 'hidden' }} space-y-6">
             <div class="grid lg:grid-cols-12 gap-6">
-                <div class="lg:col-span-7 bg-white p-6 rounded-2xl border border-blue-100 space-y-4">
-                    <h2 class="text-sm font-extrabold text-slate-900">Smart Scheduler (Priority &amp; Personal Activities)</h2>
-                    <div class="space-y-2.5">
-                        @foreach ($priorityTasks as $pt)
-                            <div class="p-3.5 rounded-xl bg-blue-50/60 border border-blue-100 flex items-start justify-between gap-3">
-                                <div>
-                                    <div class="text-xs font-extrabold text-slate-900">{{ $pt['title'] }}</div>
-                                    <div class="text-xs text-slate-600 mt-0.5">{{ $pt['reason'] }}</div>
-                                    <div class="text-[11px] font-bold text-blue-700 mt-1">{{ $pt['slot'] }}</div>
-                                </div>
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 {{ $pt['priority'] === 'Tinggi' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800' }}">
-                                    {{ $pt['priority'] }}
-                                </span>
-                            </div>
-                        @endforeach
+                {{-- Smart Attendance --}}
+                <div class="lg:col-span-5 rs-card p-6 space-y-5">
+                    <div class="flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <h2 class="rs-card-title">Smart Attendance</h2>
+                            <p class="rs-card-desc">Presensi 1 klik untuk kelas hari ini.</p>
+                        </div>
+                        <span class="rs-badge {{ count($pendingClasses) ? 'rs-badge-warning' : 'rs-badge-success' }} num">{{ count($classes) - count($pendingClasses) }}/{{ count($classes) }} tercatat</span>
                     </div>
 
-                    <div class="pt-3 border-t border-slate-100 space-y-2">
-                        <div class="text-xs font-extrabold text-slate-700">Personal Activities &amp; Study Plan</div>
-                        @foreach ($activities as $act)
-                            <form action="{{ route('student.scheduler.toggle', $act['id']) }}" method="POST" class="flex items-center justify-between p-3 rounded-xl border {{ $act['completed'] ? 'bg-emerald-50/50 border-emerald-200' : 'bg-slate-50 border-slate-200/80' }}">
-                                @csrf
-                                <div>
-                                    <div class="text-xs font-bold {{ $act['completed'] ? 'line-through text-slate-400' : 'text-slate-900' }}">{{ $act['title'] }}</div>
-                                    <div class="text-[11px] text-slate-500">{{ $act['time_slot'] }} &middot; {{ $act['category'] }}</div>
+                    <div class="space-y-2.5">
+                        @forelse ($pendingClasses as $cls)
+                            <div class="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200/80 bg-slate-50/60">
+                                <div class="min-w-0">
+                                    <div class="text-sm font-semibold text-slate-900 truncate">{{ $cls['name'] }}</div>
+                                    <div class="text-xs text-slate-500 truncate">{{ $cls['subject'] ?? '' }}</div>
                                 </div>
-                                <button type="submit" class="px-3 py-1 rounded-lg text-[11px] font-bold {{ $act['completed'] ? 'bg-emerald-500 text-white' : 'bg-white border border-slate-300 text-slate-700' }}">
-                                    {{ $act['completed'] ? 'Done' : 'Mark Done' }}
-                                </button>
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                    <form action="{{ route('student.attendance.checkin') }}" method="POST">@csrf
+                                        <input type="hidden" name="class_id" value="{{ $cls['id'] }}">
+                                        <input type="hidden" name="status" value="Hadir">
+                                        <button type="submit" class="rs-btn rs-btn-success rs-btn-sm">Hadir</button>
+                                    </form>
+                                    <form action="{{ route('student.attendance.checkin') }}" method="POST">@csrf
+                                        <input type="hidden" name="class_id" value="{{ $cls['id'] }}">
+                                        <input type="hidden" name="status" value="Izin">
+                                        <input type="hidden" name="note" value="Izin berhalangan hadir.">
+                                        <button type="submit" class="rs-btn rs-btn-outline rs-btn-sm">Izin</button>
+                                    </form>
+                                </div>
+                            </div>
+                        @empty
+                            <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-100 text-sm font-medium text-emerald-700">Semua kelas hari ini sudah tercatat.</div>
+                        @endforelse
+                    </div>
+
+                    <div class="pt-4 border-t border-slate-100 space-y-2">
+                        <div class="rs-label">Riwayat Terbaru</div>
+                        @forelse (array_slice($attendance, 0, 5) as $att)
+                            <div class="flex items-center justify-between gap-3 text-sm">
+                                <div class="min-w-0">
+                                    <span class="font-medium text-slate-800 truncate">{{ $att['class_name'] }}</span>
+                                    <span class="num text-xs text-slate-400 ml-1">{{ $att['date'] }} {{ $att['time'] ?? '' }}</span>
+                                </div>
+                                <span class="rs-badge {{ $attBadge($att['status']) }}">{{ $att['status'] }}</span>
+                            </div>
+                        @empty
+                            <p class="text-sm text-slate-400">Belum ada riwayat presensi.</p>
+                        @endforelse
+                    </div>
+                </div>
+
+                {{-- Smart Scheduler --}}
+                <div class="lg:col-span-7 rs-card p-6 space-y-5">
+                    <div class="min-w-0">
+                        <h2 class="rs-card-title">Smart Scheduler</h2>
+                        <p class="rs-card-desc">Prioritas belajar disusun otomatis dari nilai dan tenggat.</p>
+                    </div>
+
+                    <div class="space-y-2.5">
+                        @forelse ($priorityTasks as $pt)
+                            <div class="p-4 rounded-xl border border-slate-200/80 bg-white flex items-start justify-between gap-3 hover:border-brand-100 transition">
+                                <div class="min-w-0">
+                                    <div class="text-sm font-semibold text-slate-900">{{ $pt['title'] }}</div>
+                                    <div class="text-xs text-slate-500 mt-0.5 line-clamp-1" title="{{ $pt['reason'] }}">{{ $pt['reason'] }}</div>
+                                    <div class="num text-xs font-semibold text-brand mt-1.5">{{ $pt['slot'] }}</div>
+                                </div>
+                                <span class="rs-badge {{ $pt['priority'] === 'Tinggi' ? 'rs-badge-danger' : 'rs-badge-warning' }} shrink-0">{{ $pt['priority'] }}</span>
+                            </div>
+                        @empty
+                            <p class="text-sm text-slate-400">Tidak ada prioritas mendesak.</p>
+                        @endforelse
+                    </div>
+
+                    <div class="pt-4 border-t border-slate-100 space-y-2.5">
+                        <div class="rs-label">Aktivitas Pribadi</div>
+                        @foreach ($activities as $act)
+                            <form action="{{ route('student.scheduler.toggle', $act['id']) }}" method="POST" class="flex items-center justify-between gap-3 p-3 rounded-xl border {{ $act['completed'] ? 'bg-emerald-50/50 border-emerald-100' : 'bg-slate-50/60 border-slate-200/80' }}">
+                                @csrf
+                                <div class="min-w-0">
+                                    <div class="text-sm font-medium truncate {{ $act['completed'] ? 'line-through text-slate-400' : 'text-slate-900' }}">{{ $act['title'] }}</div>
+                                    <div class="text-xs text-slate-500"><span class="num">{{ $act['time_slot'] }}</span> &middot; {{ $act['category'] }}</div>
+                                </div>
+                                <button type="submit" class="rs-btn rs-btn-sm {{ $act['completed'] ? 'rs-btn-success' : 'rs-btn-outline' }}">{{ $act['completed'] ? 'Selesai' : 'Tandai Selesai' }}</button>
                             </form>
                         @endforeach
 
-                        <form action="{{ route('student.scheduler.activity') }}" method="POST" class="grid sm:grid-cols-3 gap-2 pt-2">
+                        <form action="{{ route('student.scheduler.activity') }}" method="POST" class="grid sm:grid-cols-[1.4fr_1fr_1fr_auto] gap-2 pt-1">
                             @csrf
-                            <input type="text" name="title" required placeholder="Tambah aktivitas/les..." class="px-3 py-2 rounded-xl border border-slate-300 text-xs">
-                            <input type="text" name="time_slot" required placeholder="Waktu (cth: Kamis 16:00)" class="px-3 py-2 rounded-xl border border-slate-300 text-xs">
-                            <div class="flex gap-1.5">
-                                <input type="text" name="category" value="Aktivitas Pribadi" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs">
-                                <button type="submit" class="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">+</button>
-                            </div>
+                            <input type="text" name="title" required placeholder="Tambah aktivitas/les..." class="rs-input">
+                            <input type="text" name="time_slot" required placeholder="Waktu (cth: Kamis 16:00)" class="rs-input">
+                            <input type="text" name="category" value="Aktivitas Pribadi" required class="rs-input">
+                            <button type="submit" class="rs-btn rs-btn-primary">Tambah</button>
                         </form>
                     </div>
                 </div>
+            </div>
+        </section>
 
-                <div class="lg:col-span-5 bg-white p-6 rounded-2xl border border-blue-100 space-y-3">
-                    <h2 class="text-sm font-extrabold text-slate-900">Grade Statistics (vs KKM 75)</h2>
-                    <div class="h-60"><canvas id="studentOverviewChart"></canvas></div>
-                    <div class="pt-2 border-t border-slate-100 text-xs text-slate-600">
-                        <strong>Keterangan:</strong> Nilai di bawah garis kuning (KKM 75) otomatis dijadwalkan sebagai prioritas di Smart Scheduler.
+        {{-- ============ TAB: TUGAS & NILAI ============ --}}
+        <section data-tab-panel="student" data-tab="tasks" class="{{ $tab === 'tasks' ? '' : 'hidden' }} space-y-6">
+            <div class="grid lg:grid-cols-12 gap-6">
+                {{-- Progress tracker --}}
+                <div class="lg:col-span-7 rs-card p-6 space-y-5">
+                    <div class="flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <h2 class="rs-card-title">Progres Tugas</h2>
+                            <p class="rs-card-desc">Tenggat terdekat di urutan teratas.</p>
+                        </div>
+                        <span class="rs-badge rs-badge-info num">{{ $metrics['completed_tasks'] }}/{{ $metrics['total_tasks'] }} selesai</span>
+                    </div>
+
+                    <div class="space-y-4">
+                        @forelse ($assignments as $a)
+                            @php
+                                $stageIdx = array_search($a['progress_status'], $stages, true);
+                                $stageIdx = $stageIdx === false ? 0 : $stageIdx;
+                                $done = $a['progress_status'] === 'Selesai';
+                                $daysLeft = null;
+                                try { $daysLeft = $today->diffInDays(\Carbon\Carbon::parse($a['due_date'])->startOfDay(), false); } catch (\Throwable $e) {}
+                                $overdue = !$done && $daysLeft !== null && $daysLeft < 0;
+                            @endphp
+                            <div class="p-5 rounded-xl border {{ $overdue ? 'border-rose-200 bg-rose-50/30' : 'border-slate-200/80 bg-white' }} space-y-4">
+                                <div class="flex items-start justify-between gap-3">
+                                    <div class="min-w-0">
+                                        <span class="text-xs font-semibold text-brand">{{ $a['subject'] }} &middot; {{ $a['type'] ?? 'Tugas' }}</span>
+                                        <h3 class="text-sm font-semibold text-slate-900 mt-0.5">{{ $a['title'] }}</h3>
+                                        @if (!empty($a['description']))
+                                            <p class="text-xs text-slate-500 mt-0.5 line-clamp-1" title="{{ $a['description'] }}">{{ $a['description'] }}</p>
+                                        @endif
+                                    </div>
+                                    <div class="text-right shrink-0">
+                                        <div class="num text-xs text-slate-500">{{ $a['due_date'] }}</div>
+                                        @if ($done)
+                                            <span class="rs-badge rs-badge-success mt-1">Selesai</span>
+                                        @elseif ($daysLeft === null)
+                                        @elseif ($overdue)
+                                            <span class="rs-badge rs-badge-danger num mt-1">Lewat {{ abs((int) $daysLeft) }} hari</span>
+                                        @elseif ((int) $daysLeft === 0)
+                                            <span class="rs-badge rs-badge-warning mt-1">Hari ini</span>
+                                        @else
+                                            <span class="rs-badge {{ $daysLeft <= 3 ? 'rs-badge-warning' : 'rs-badge-neutral' }} num mt-1">{{ (int) $daysLeft }} hari lagi</span>
+                                        @endif
+                                    </div>
+                                </div>
+
+                                {{-- Stepper --}}
+                                <ol class="flex items-center gap-2">
+                                    @foreach ($stages as $i => $st)
+                                        <li class="flex items-center gap-2 {{ $i < 2 ? 'flex-1' : '' }}">
+                                            <span class="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold num shrink-0 {{ $i <= $stageIdx ? ($done ? 'bg-emerald-500 text-white' : 'bg-brand text-white') : 'bg-slate-100 text-slate-400' }}">{{ $i < $stageIdx || $done ? '✓' : $i + 1 }}</span>
+                                            <span class="text-xs font-medium whitespace-nowrap {{ $i <= $stageIdx ? 'text-slate-900' : 'text-slate-400' }}">{{ $st }}</span>
+                                            @if ($i < 2)
+                                                <span class="flex-1 h-0.5 rounded-full {{ $i < $stageIdx ? ($done ? 'bg-emerald-400' : 'bg-brand') : 'bg-slate-200' }}"></span>
+                                            @endif
+                                        </li>
+                                    @endforeach
+                                </ol>
+
+                                @if ($a['grade'])
+                                    @php $pass = $a['grade']['score'] >= ($a['kkm'] ?? 75); @endphp
+                                    <div class="flex items-center justify-between text-sm">
+                                        <span class="text-slate-600">Nilai <strong class="num text-slate-900">{{ $a['grade']['score'] }}</strong> <span class="num text-slate-400">/ KKM {{ $a['kkm'] ?? 75 }}</span></span>
+                                        <span class="rs-badge {{ $pass ? 'rs-badge-success' : 'rs-badge-danger' }}">{{ $pass ? 'Tuntas' : 'Perlu Latihan' }}</span>
+                                    </div>
+                                @endif
+
+                                <form action="{{ route('student.assignments.progress', $a['id']) }}" method="POST" class="flex flex-wrap items-center gap-2">
+                                    @csrf
+                                    <select name="status" class="rs-input w-auto">
+                                        @foreach ($stages as $st)
+                                            <option value="{{ $st }}" {{ $a['progress_status'] === $st ? 'selected' : '' }}>{{ $st }}</option>
+                                        @endforeach
+                                    </select>
+                                    <input type="text" name="note" value="{{ $a['submission']['note'] ?? '' }}" placeholder="Catatan progres..." class="rs-input flex-1 min-w-[10rem]">
+                                    <button type="submit" class="rs-btn rs-btn-primary rs-btn-sm">Simpan</button>
+                                </form>
+                            </div>
+                        @empty
+                            <p class="text-sm text-slate-400">Belum ada tugas.</p>
+                        @endforelse
+                    </div>
+                </div>
+
+                {{-- Grades --}}
+                <div class="lg:col-span-5 space-y-6">
+                    <div class="rs-card p-6 space-y-4">
+                        <div class="flex items-center justify-between gap-3">
+                            <h2 class="rs-card-title">Statistik Nilai</h2>
+                            <span class="rs-badge rs-badge-neutral num">KKM 75</span>
+                        </div>
+                        <div class="grid grid-cols-3 gap-3">
+                            <div>
+                                <div class="rs-label">Rata-rata</div>
+                                <div class="rs-stat-value num {{ $metrics['avg_score'] >= 75 ? 'text-brand' : 'text-rose-600' }}">{{ $metrics['avg_score'] }}</div>
+                            </div>
+                            <div>
+                                <div class="rs-label">Tuntas</div>
+                                <div class="rs-stat-value num text-emerald-600">{{ $tuntasCount }}</div>
+                            </div>
+                            <div>
+                                <div class="rs-label">Di Bawah KKM</div>
+                                <div class="rs-stat-value num {{ $gradedCount - $tuntasCount ? 'text-rose-600' : 'text-slate-400' }}">{{ $gradedCount - $tuntasCount }}</div>
+                            </div>
+                        </div>
+                        <div class="h-60"><canvas id="studentGradeChart"></canvas></div>
+                    </div>
+
+                    @if ($hasAttChart)
+                        <div class="rs-card p-6 space-y-4">
+                            <div class="flex items-center justify-between gap-3">
+                                <h2 class="rs-card-title">Tren Kehadiran</h2>
+                                <span class="rs-badge rs-badge-success num">{{ $metrics['attendance_rate'] }}%</span>
+                            </div>
+                            <div class="h-44"><canvas id="studentAttChart"></canvas></div>
+                        </div>
+                    @endif
+                </div>
+            </div>
+        </section>
+
+        {{-- ============ TAB: MASUKAN & REFLEKSI ============ --}}
+        <section data-tab-panel="student" data-tab="feedback" class="{{ $tab === 'feedback' ? '' : 'hidden' }} space-y-6">
+            <div class="grid lg:grid-cols-12 gap-6">
+                {{-- Reports --}}
+                <div class="lg:col-span-7 rs-card p-6 space-y-5">
+                    <div class="flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <h2 class="rs-card-title">Masukan Guru</h2>
+                            <p class="rs-card-desc">Laporan analisis belajar terbaru dari guru.</p>
+                        </div>
+                        <span class="rs-badge rs-badge-info num">{{ count($reports) }} laporan</span>
+                    </div>
+
+                    <div class="space-y-4">
+                        @forelse ($reports as $rep)
+                            @php $approved = $rep['status'] === 'approved'; @endphp
+                            <article class="p-5 rounded-xl border border-slate-200/80 bg-white space-y-3">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="rs-badge {{ $approved ? 'rs-badge-success' : 'rs-badge-danger' }}">{{ $approved ? 'Terverifikasi Guru' : 'Belum Diverifikasi Guru' }}</span>
+                                    <span class="num text-xs text-slate-400">{{ $rep['time_human'] }}</span>
+                                </div>
+                                <div>
+                                    <h3 class="text-sm font-semibold text-slate-900">{{ $rep['title'] }}</h3>
+                                    <div class="text-xs text-slate-500">{{ $rep['class_name'] }}</div>
+                                </div>
+                                <p class="text-sm text-slate-600 line-clamp-2" title="{{ $rep['message'] }}">{{ $rep['message'] }}</p>
+                                @if (!empty($rep['action_steps']))
+                                    <div class="p-3 rounded-lg bg-brand-50/70 text-sm">
+                                        <div class="rs-label text-brand">Langkah Belajar</div>
+                                        <div class="text-slate-700 mt-0.5">{{ $rep['action_steps'] }}</div>
+                                    </div>
+                                @endif
+                                @if (!empty($rep['teacher_note']))
+                                    <div class="text-sm text-slate-600 border-l-2 border-emerald-300 pl-3"><span class="font-semibold text-slate-800">Catatan Guru:</span> {{ $rep['teacher_note'] }}</div>
+                                @endif
+                            </article>
+                        @empty
+                            <p class="text-sm text-slate-400">Belum ada masukan dari guru.</p>
+                        @endforelse
+                    </div>
+                </div>
+
+                {{-- Reflection --}}
+                <div class="lg:col-span-5 space-y-6">
+                    <div class="rs-card p-6 space-y-4">
+                        <div class="min-w-0">
+                            <h2 class="rs-card-title">Reflection Check-in</h2>
+                            <p class="rs-card-desc">Ceritakan kondisi belajarmu hari ini.</p>
+                        </div>
+                        <form action="{{ route('student.reflection.store') }}" method="POST" class="space-y-3">
+                            @csrf
+                            <select name="class_id" required class="rs-input">
+                                @foreach ($classes as $cls)<option value="{{ $cls['id'] }}">{{ $cls['name'] }}</option>@endforeach
+                            </select>
+                            <div class="grid grid-cols-2 gap-2">
+                                <select name="mood" class="rs-input">
+                                    <option value="Semangat">Semangat</option><option value="Fokus">Fokus</option><option value="Lelah">Lelah</option><option value="Butuh Bantuan">Butuh Bantuan</option>
+                                </select>
+                                <select name="understanding" class="rs-input">
+                                    @for ($u = 5; $u >= 1; $u--)<option value="{{ $u }}">Paham {{ $u }}/5</option>@endfor
+                                </select>
+                            </div>
+                            <textarea name="note" required rows="3" placeholder="Materi apa yang sudah dikuasai atau masih perlu dibantu?" class="rs-input"></textarea>
+                            <button type="submit" class="rs-btn rs-btn-primary w-full">Kirim Refleksi</button>
+                        </form>
+                    </div>
+
+                    <div class="rs-card p-6 space-y-3">
+                        <h2 class="rs-card-title">Riwayat Refleksi</h2>
+                        @forelse (array_slice($reflections, 0, 6) as $ref)
+                            @php $needHelp = $ref['mood'] === 'Butuh Bantuan' || (int) $ref['understanding'] <= 2; @endphp
+                            <div class="py-2.5 border-b border-slate-100 last:border-0 space-y-1">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="text-sm font-medium text-slate-800 truncate">{{ $ref['class_name'] }}</span>
+                                    <span class="num text-xs text-slate-400 shrink-0">{{ $ref['time_human'] }}</span>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <span class="rs-badge {{ $needHelp ? 'rs-badge-danger' : ($ref['mood'] === 'Lelah' ? 'rs-badge-warning' : 'rs-badge-success') }}">{{ $ref['mood'] }}</span>
+                                    <span class="num text-xs text-slate-500">Paham {{ $ref['understanding'] }}/5</span>
+                                </div>
+                                <p class="text-xs text-slate-500 line-clamp-1" title="{{ $ref['note'] }}">{{ $ref['note'] }}</p>
+                            </div>
+                        @empty
+                            <p class="text-sm text-slate-400">Belum ada refleksi.</p>
+                        @endforelse
                     </div>
                 </div>
             </div>
-
-        @elseif ($activeTab === 'tasks')
-            <div class="bg-white p-6 rounded-2xl border border-blue-100 space-y-4">
-                <h2 class="text-sm font-extrabold text-slate-900">Tasks, Exams &amp; 3-Stage Progress Tracker</h2>
-                <div class="grid md:grid-cols-2 gap-4">
-                    @foreach ($assignments as $a)
-                        <div class="p-4 rounded-xl border border-slate-200 bg-slate-50/40 space-y-3">
-                            <div class="flex items-start justify-between gap-2">
-                                <div>
-                                    <span class="text-[11px] font-bold text-blue-600">{{ $a['subject'] }} &middot; {{ $a['type'] }}</span>
-                                    <h3 class="text-sm font-extrabold text-slate-900 mt-0.5">{{ $a['title'] }}</h3>
-                                    <p class="text-xs text-slate-500 mt-1">{{ $a['description'] }}</p>
-                                </div>
-                                <span class="text-[11px] font-mono-code px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600 shrink-0">{{ $a['due_date'] }}</span>
-                            </div>
-
-                            @if ($a['grade'])
-                                <div class="p-2.5 rounded-lg text-xs font-bold flex justify-between {{ $a['grade']['score'] >= $a['kkm'] ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700' }}">
-                                    <span>Score: {{ $a['grade']['score'] }} / KKM {{ $a['kkm'] }}</span>
-                                    <span>{{ $a['grade']['score'] >= $a['kkm'] ? 'Tuntas' : 'Perlu Latihan' }}</span>
-                                </div>
-                            @endif
-
-                            <form action="{{ route('student.assignments.progress', $a['id']) }}" method="POST" class="flex flex-wrap items-center gap-2">
-                                @csrf
-                                <select name="status" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-semibold">
-                                    <option value="Belum Mulai" {{ $a['progress_status'] === 'Belum Mulai' ? 'selected' : '' }}>Belum Mulai</option>
-                                    <option value="Dikerjakan" {{ $a['progress_status'] === 'Dikerjakan' ? 'selected' : '' }}>Dikerjakan</option>
-                                    <option value="Selesai" {{ $a['progress_status'] === 'Selesai' ? 'selected' : '' }}>Selesai</option>
-                                </select>
-                                <input type="text" name="note" value="{{ $a['submission']['note'] ?? '' }}" placeholder="Catatan progres..." class="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white">
-                                <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold">Update</button>
-                            </form>
-                        </div>
-                    @endforeach
-                </div>
-            </div>
-
-        @else
-            <div class="grid lg:grid-cols-2 gap-6">
-                <!-- Smart Attendance -->
-                <div class="bg-white p-6 rounded-2xl border border-blue-100 space-y-4">
-                    <h2 class="text-sm font-extrabold text-slate-900">Smart Attendance</h2>
-                    <form action="{{ route('student.attendance.checkin') }}" method="POST" class="space-y-3">
-                        @csrf
-                        <select name="class_id" required class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
-                            @foreach ($classes as $cls)
-                                <option value="{{ $cls['id'] }}">{{ $cls['name'] }} {{ in_array($cls['id'], $checkedInTodayClassIds, true) ? '(Checked-in)' : '' }}</option>
-                            @endforeach
-                        </select>
-                        <div class="grid grid-cols-2 gap-2">
-                            <select name="status" class="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white">
-                                <option value="Hadir">Hadir</option><option value="Izin">Izin</option>
-                            </select>
-                            <input type="text" name="note" placeholder="Note..." class="px-3 py-2 rounded-xl border border-slate-300 text-sm">
-                        </div>
-                        <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold">Check-in Attendance</button>
-                    </form>
-
-                    <div class="h-44 pt-2"><canvas id="studentAttChart"></canvas></div>
-                    <div class="text-xs text-slate-600"><strong>Keterangan:</strong> Grafik hijau menunjukkan persentase kehadiran kumulatif Anda.</div>
-                </div>
-
-                <!-- Reflection Check-in -->
-                <div class="bg-white p-6 rounded-2xl border border-blue-100 space-y-4">
-                    <h2 class="text-sm font-extrabold text-slate-900">Reflection Check-in</h2>
-                    <form action="{{ route('student.reflection.store') }}" method="POST" class="space-y-3">
-                        @csrf
-                        <select name="class_id" required class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
-                            @foreach ($classes as $cls)<option value="{{ $cls['id'] }}">{{ $cls['name'] }}</option>@endforeach
-                        </select>
-                        <div class="grid grid-cols-2 gap-2">
-                            <select name="mood" class="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white">
-                                <option value="Semangat">Semangat</option><option value="Fokus">Fokus</option><option value="Lelah">Lelah</option><option value="Butuh Bantuan">Butuh Bantuan</option>
-                            </select>
-                            <select name="understanding" class="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white">
-                                <option value="5">Paham 5/5</option><option value="4">Paham 4/5</option><option value="3">Paham 3/5</option><option value="2">Paham 2/5</option><option value="1">Paham 1/5</option>
-                            </select>
-                        </div>
-                        <textarea name="note" required rows="3" placeholder="Materi apa yang sudah dikuasai atau masih perlu dibantu?" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"></textarea>
-                        <button type="submit" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">Submit Reflection</button>
-                    </form>
-                </div>
-            </div>
-        @endif
+        </section>
     </main>
+</div>
+
+{{-- Join class modal --}}
+<div id="modal-join-class" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div class="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onclick="closeModal('modal-join-class')"></div>
+    <div class="relative rs-card p-6 w-full max-w-sm space-y-4 rs-fade-up">
+        <div class="flex items-center justify-between">
+            <h2 class="rs-card-title">Gabung Kelas</h2>
+            <button type="button" onclick="closeModal('modal-join-class')" class="text-slate-400 hover:text-slate-700 text-xl leading-none">&times;</button>
+        </div>
+        <form action="{{ route('student.classes.join') }}" method="POST" class="space-y-3">
+            @csrf
+            <input type="text" name="class_code" required placeholder="RS-XXXX" class="rs-input num font-mono uppercase tracking-wider">
+            <button type="submit" class="rs-btn rs-btn-primary w-full">Gabung</button>
+        </form>
+    </div>
 </div>
 
 @push('scripts')
 <script>
-    @if ($activeTab === 'overview')
-        renderSmoothLineChart('studentOverviewChart', @json($gradeChart['labels']), @json($gradeChart['scores']), {
-            label: 'Nilai Saya',
-            color: '#2563eb',
-            kkm: 75
-        });
-    @elseif ($activeTab === 'attendance')
-        renderSmoothLineChart('studentAttChart', @json($attChart['labels']), @json($attChart['values']), {
-            label: 'Kehadiran (%)',
-            color: '#10b981',
-            fillTop: 'rgba(16, 185, 129, 0.22)',
-            fillBottom: 'rgba(16, 185, 129, 0.01)'
-        });
+    renderSmoothLineChart('studentGradeChart', @json($gradeChart['labels']), @json($gradeChart['scores']), {
+        label: 'Nilai Saya', color: '#004A99', kkm: 75, max: 100
+    });
+    @if ($hasAttChart)
+    renderSmoothLineChart('studentAttChart', @json($attChart['labels']), @json($attChart['values'] ?? []), {
+        label: 'Kehadiran (%)', color: '#0EA5E9', max: 100,
+        fillTop: 'rgba(14, 165, 233, 0.18)', fillBottom: 'rgba(14, 165, 233, 0)'
+    });
     @endif
 </script>
 @endpush

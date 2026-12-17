@@ -25,6 +25,7 @@ class StudentController extends Controller
         }
 
         $grades = $store->getStudentGrades($data, $student['id']);
+        usort($grades, fn ($a, $b) => strcmp($b['graded_at'] ?? '', $a['graded_at'] ?? ''));
         $risk = $store->evaluateStudentRisk($data, $student['id']);
 
         $submissionsByAsg = [];
@@ -48,12 +49,14 @@ class StudentController extends Controller
                 'grade' => $gradesByAsg[$a['id']] ?? null,
             ]);
         }, array_filter($data['assignments'], fn ($a) => in_array($a['class_id'], $classIds, true))));
+        usort($assignments, fn ($a, $b) => strcmp($a['due_date'] ?? '', $b['due_date'] ?? ''));
 
         $attendance = array_values(array_map(function ($att) use ($classesById) {
             return array_merge($att, [
                 'class_name' => $classesById[$att['class_id']]['name'] ?? '-',
             ]);
-        }, array_reverse(array_filter($data['attendance'], fn ($a) => $a['student_id'] === $student['id']))));
+        }, array_filter($data['attendance'], fn ($a) => $a['student_id'] === $student['id'])));
+        usort($attendance, fn ($a, $b) => strcmp(($b['date'] ?? '').' '.($b['time'] ?? '00:00'), ($a['date'] ?? '').' '.($a['time'] ?? '00:00')));
 
         $todayStr = Carbon::now()->format('Y-m-d');
         $checkedInTodayClassIds = array_column(
@@ -66,7 +69,8 @@ class StudentController extends Controller
                 'class_name' => $classesById[$r['class_id']]['name'] ?? '-',
                 'time_human' => Carbon::parse($r['created_at'])->diffForHumans(),
             ]);
-        }, array_reverse(array_filter($data['reflections'], fn ($r) => $r['student_id'] === $student['id']))));
+        }, array_filter($data['reflections'], fn ($r) => $r['student_id'] === $student['id'])));
+        usort($reflections, fn ($a, $b) => strcmp($b['created_at'] ?? '', $a['created_at'] ?? ''));
 
         // Teacher-Verified or Auto-Escalated Reports forwarded to Student Hub
         $visibleStatuses = ['approved', 'escalated'];
@@ -75,17 +79,22 @@ class StudentController extends Controller
                 'class_name' => $classesById[$r['class_id']]['name'] ?? '-',
                 'time_human' => Carbon::parse($r['verified_at'] ?? $r['escalated_at'] ?? $r['created_at'])->diffForHumans(),
             ]);
-        }, array_reverse(array_filter(
+        }, array_filter(
             $data['reports'],
             fn ($r) => $r['student_id'] === $student['id'] && in_array($r['status'], $visibleStatuses, true)
-        ))));
+        )));
+        usort($reports, fn ($a, $b) => strcmp(
+            $b['verified_at'] ?? $b['escalated_at'] ?? $b['created_at'] ?? '',
+            $a['verified_at'] ?? $a['escalated_at'] ?? $a['created_at'] ?? ''
+        ));
 
         $smartSchedule = $store->buildSmartSchedule($data, $student['id']);
         $attSeries = $store->buildAttendanceSeries($data, $student['id']);
 
+        $chartGrades = array_reverse($grades); // chronological for chart
         $gradeChart = [
-            'labels' => array_map(fn ($g) => Str::limit($g['assignment_title'], 18), $grades),
-            'scores' => array_map(fn ($g) => (int) $g['score'], $grades),
+            'labels' => array_map(fn ($g) => Str::limit($g['assignment_title'], 18), $chartGrades),
+            'scores' => array_map(fn ($g) => (int) $g['score'], $chartGrades),
             'kkm' => 75,
         ];
 

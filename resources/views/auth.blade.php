@@ -1,151 +1,153 @@
 @extends('layouts.app')
 
 @section('title', 'Masuk & Daftar — RuangSekolah SMK 1')
+@section('meta_description', 'Masuk atau daftar akun RuangSekolah sebagai guru, siswa, atau orang tua.')
 
 @section('content')
 @php
     $activeTab = session('tab', $initialTab ?? 'login');
+    $oldRole = old('role', 'student');
+    $tabOn = 'py-2.5 text-sm font-semibold rounded-lg transition bg-white text-[#004A99] shadow-sm';
+    $tabOff = 'py-2.5 text-sm font-semibold rounded-lg transition text-slate-500 hover:text-slate-800';
+    $demo = [
+        ['Guru', 'Budi Santoso', 'budi.santoso@gmail.com', 'guru12345', 'bg-blue-50 text-[#004A99]'],
+        ['Siswa', 'Dimas Pratama', 'dimas.pratama@gmail.com', 'siswa1234', 'bg-sky-50 text-sky-700'],
+        ['Orang Tua', 'Ibu Ratna', 'ratna.dewi@gmail.com', 'ortu12345', 'bg-amber-50 text-amber-700'],
+    ];
 @endphp
-<div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 via-white to-sky-50 p-4 sm:p-8">
-    <div class="w-full max-w-5xl bg-white rounded-3xl border border-blue-100 shadow-xl overflow-hidden grid md:grid-cols-12">
-        <!-- Left Panel -->
-        <div class="md:col-span-5 bg-gradient-to-br from-blue-600 to-sky-500 text-white p-10 sm:p-12 flex flex-col justify-between">
-            <div>
-                <a href="{{ route('landing') }}" class="inline-flex items-center gap-2 text-white/90 hover:text-white text-xs font-semibold mb-8">
-                    &larr; Kembali ke Beranda
-                </a>
-                <h1 class="text-2xl font-extrabold tracking-tight">RuangSekolah SMK 1</h1>
-                <p class="text-sm text-blue-100 mt-2 leading-relaxed">
-                    Masuk menggunakan alamat <strong class="text-white">@gmail.com</strong> dengan kata sandi minimal 8 karakter.
-                </p>
-            </div>
+<div class="min-h-screen grid lg:grid-cols-2 bg-white">
+    {{-- Visual panel --}}
+    <aside class="relative hidden lg:block">
+        <img src="{{ asset('images/collab-school.jpg') }}" alt="Suasana belajar di sekolah" class="absolute inset-0 w-full h-full object-cover">
+        <div class="absolute inset-0 bg-gradient-to-t from-[#002E61]/90 via-[#004A99]/55 to-sky-500/20"></div>
+        <div class="relative h-full flex flex-col justify-end p-12 xl:p-16 text-white">
+            <span class="inline-flex w-fit items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur border border-white/25 text-xs font-semibold">
+                <span class="w-1.5 h-1.5 rounded-full bg-amber-300"></span> Teacher Hub · Student Hub · Parent Hub
+            </span>
+            <p class="font-display text-3xl xl:text-4xl font-bold leading-tight mt-5 max-w-md">Guru, siswa, dan orang tua terhubung dalam satu ruang.</p>
+            <p class="text-sm text-blue-100 mt-3 max-w-md">Gunakan alamat <strong class="text-white">@gmail.com</strong> dengan kata sandi minimal 8 karakter.</p>
+        </div>
+    </aside>
 
-            <!-- Active Accounts Quick Select -->
-            <div class="mt-8 space-y-2.5">
-                <div class="text-[11px] uppercase tracking-wider font-bold text-blue-100">Pilih Cepat Akun Aktif</div>
-                <button type="button" onclick="fillAccount('budi.santoso@gmail.com', 'guru12345')"
-                        class="w-full text-left px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 transition flex items-center justify-between">
-                    <div>
-                        <div class="text-xs font-bold">Guru — Budi Santoso</div>
-                        <div class="text-[11px] text-blue-100 font-mono-code">budi.santoso@gmail.com</div>
-                    </div>
-                    <span class="px-2 py-0.5 rounded-md bg-amber-400 text-slate-900 text-[10px] font-bold">Guru</span>
-                </button>
-                <button type="button" onclick="fillAccount('dimas.pratama@gmail.com', 'siswa1234')"
-                        class="w-full text-left px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 transition flex items-center justify-between">
-                    <div>
-                        <div class="text-xs font-bold">Siswa — Dimas Pratama</div>
-                        <div class="text-[11px] text-blue-100 font-mono-code">dimas.pratama@gmail.com</div>
-                    </div>
-                    <span class="px-2 py-0.5 rounded-md bg-emerald-400 text-slate-900 text-[10px] font-bold">Siswa</span>
-                </button>
-                <button type="button" onclick="fillAccount('ratna.dewi@gmail.com', 'ortu12345')"
-                        class="w-full text-left px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 transition flex items-center justify-between">
-                    <div>
-                        <div class="text-xs font-bold">Orang Tua — Ibu Ratna</div>
-                        <div class="text-[11px] text-blue-100 font-mono-code">ratna.dewi@gmail.com</div>
-                    </div>
-                    <span class="px-2 py-0.5 rounded-md bg-white text-blue-700 text-[10px] font-bold">Orang Tua</span>
-                </button>
-            </div>
+    {{-- Form panel --}}
+    <main class="flex flex-col px-5 sm:px-10 py-8 sm:py-10">
+        <div class="flex items-center justify-between">
+            <a href="{{ route('landing') }}" class="bg-white">
+                <img src="{{ asset('images/logo-ruangsekolah.png') }}" alt="RuangSekolah" class="h-11 sm:h-12 w-auto object-contain">
+            </a>
+            <a href="{{ route('landing') }}" class="text-sm font-medium text-slate-500 hover:text-[#004A99] transition">&larr; Beranda</a>
         </div>
 
-        <!-- Right Form -->
-        <div class="md:col-span-7 p-7 sm:p-10">
-            <div class="grid grid-cols-2 p-1 rounded-xl bg-blue-50 mb-6">
-                <button type="button" id="tab-btn-login" onclick="switchAuthTab('login')"
-                        class="py-2 text-sm font-bold rounded-lg transition {{ $activeTab === 'login' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600' }}">
-                    Masuk
-                </button>
-                <button type="button" id="tab-btn-register" onclick="switchAuthTab('register')"
-                        class="py-2 text-sm font-bold rounded-lg transition {{ $activeTab === 'register' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600' }}">
-                    Daftar Akun
-                </button>
+        <div class="flex-1 flex items-center justify-center py-10">
+            <div class="w-full max-w-md rs-fade-up">
+                <h1 class="rs-page-title">Selamat datang</h1>
+                <p class="rs-card-desc mt-1.5 mb-7">Masuk ke portal atau buat akun baru sesuai peran Anda.</p>
+
+                <div class="grid grid-cols-2 p-1 rounded-xl bg-slate-100 mb-7" role="tablist">
+                    <button type="button" id="tab-btn-login" onclick="switchAuthTab('login')" class="{{ $activeTab === 'login' ? $tabOn : $tabOff }}">Masuk</button>
+                    <button type="button" id="tab-btn-register" onclick="switchAuthTab('register')" class="{{ $activeTab === 'register' ? $tabOn : $tabOff }}">Daftar Akun</button>
+                </div>
+
+                {{-- Login --}}
+                <form id="form-login" action="{{ route('auth.login') }}" method="POST" class="space-y-4 {{ $activeTab === 'login' ? '' : 'hidden' }}">
+                    @csrf
+                    <div>
+                        <label for="login-email" class="block text-sm font-medium text-slate-700 mb-1.5">Email</label>
+                        <input type="email" name="email" id="login-email" value="{{ old('email') }}" required placeholder="nama@gmail.com" class="rs-input w-full">
+                    </div>
+                    <div>
+                        <label for="login-password" class="block text-sm font-medium text-slate-700 mb-1.5">Kata Sandi</label>
+                        <input type="password" name="password" id="login-password" required minlength="8" placeholder="Minimal 8 karakter" class="rs-input w-full">
+                    </div>
+                    <button type="submit" class="rs-btn rs-btn-primary w-full justify-center py-3">Masuk ke Portal</button>
+
+                    <div class="pt-5">
+                        <div class="flex items-center gap-3 text-xs font-medium text-slate-400 mb-3">
+                            <span class="h-px flex-1 bg-slate-200"></span> Pilih cepat akun demo <span class="h-px flex-1 bg-slate-200"></span>
+                        </div>
+                        <div class="space-y-2">
+                            @foreach ($demo as $d)
+                                <button type="button" onclick="fillAccount('{{ $d[2] }}', '{{ $d[3] }}')"
+                                        class="w-full text-left px-4 py-2.5 rounded-xl border border-slate-200 hover:border-sky-300 hover:bg-sky-50/40 transition flex items-center justify-between gap-3">
+                                    <div class="min-w-0">
+                                        <div class="text-sm font-semibold text-slate-800">{{ $d[1] }}</div>
+                                        <div class="text-xs text-slate-500 truncate font-mono-code">{{ $d[2] }}</div>
+                                    </div>
+                                    <span class="rs-badge {{ $d[4] }}">{{ $d[0] }}</span>
+                                </button>
+                            @endforeach
+                        </div>
+                    </div>
+                </form>
+
+                {{-- Register --}}
+                <form id="form-register" action="{{ route('auth.register') }}" method="POST" class="space-y-4 {{ $activeTab === 'register' ? '' : 'hidden' }}">
+                    @csrf
+                    <div>
+                        <span class="block text-sm font-medium text-slate-700 mb-1.5">Peran Akun</span>
+                        <input type="hidden" name="role" id="reg-role" value="{{ $oldRole }}">
+                        <div class="grid grid-cols-3 gap-2" role="radiogroup">
+                            @foreach (['student' => 'Siswa', 'parent' => 'Orang Tua', 'teacher' => 'Guru'] as $val => $label)
+                                <button type="button" data-role="{{ $val }}" onclick="selectRole('{{ $val }}')" role="radio"
+                                        class="role-pill py-2.5 rounded-xl border text-sm font-semibold transition">{{ $label }}</button>
+                            @endforeach
+                        </div>
+                    </div>
+                    <div>
+                        <label for="reg-name" class="block text-sm font-medium text-slate-700 mb-1.5">Nama Lengkap</label>
+                        <input type="text" id="reg-name" name="name" value="{{ old('name') }}" required placeholder="Nama lengkap Anda" class="rs-input w-full">
+                    </div>
+                    <div>
+                        <label for="reg-email" class="block text-sm font-medium text-slate-700 mb-1.5">Email</label>
+                        <input type="email" id="reg-email" name="email" value="{{ old('email') }}" required placeholder="nama@gmail.com" class="rs-input w-full">
+                    </div>
+                    <div>
+                        <label for="reg-password" class="block text-sm font-medium text-slate-700 mb-1.5">Kata Sandi</label>
+                        <input type="password" id="reg-password" name="password" required minlength="8" placeholder="Minimal 8 karakter" class="rs-input w-full">
+                    </div>
+                    <div id="field-student-code">
+                        <label class="block text-sm font-medium text-slate-700 mb-1.5">Kode Kelas <span class="text-slate-400 font-normal">(opsional)</span></label>
+                        <input type="text" name="class_code" value="{{ old('class_code') }}" placeholder="Contoh: RS-RPL1" class="rs-input w-full font-mono-code uppercase">
+                    </div>
+                    <div id="field-parent-code" class="hidden">
+                        <label class="block text-sm font-medium text-slate-700 mb-1.5">Kode Tautan Anak <span class="text-slate-400 font-normal">(opsional)</span></label>
+                        <input type="text" name="parent_code" value="{{ old('parent_code') }}" placeholder="Contoh: WALI-DM01" class="rs-input w-full font-mono-code uppercase">
+                    </div>
+                    <div id="field-teacher-subject" class="hidden">
+                        <label class="block text-sm font-medium text-slate-700 mb-1.5">Mata Pelajaran</label>
+                        <input type="text" name="subject" value="{{ old('subject') }}" placeholder="Contoh: Basis Data" class="rs-input w-full">
+                    </div>
+                    <button type="submit" class="rs-btn rs-btn-primary w-full justify-center py-3">Buat Akun &amp; Masuk</button>
+                </form>
             </div>
-
-            <!-- Login -->
-            <form id="form-login" action="{{ route('auth.login') }}" method="POST" class="space-y-4 {{ $activeTab === 'login' ? '' : 'hidden' }}">
-                @csrf
-                <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1.5">Email (@gmail.com)</label>
-                    <input type="email" name="email" id="login-email" value="{{ old('email') }}" autocomplete="off" required
-                            placeholder="nama@gmail.com"
-                            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none">
-                <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1.5">Kata Sandi (Minimal 8 Karakter)</label>
-                    <input type="password" name="password" id="login-password" autocomplete="new-password" required minlength="8"
-                            placeholder="Minimal 8 karakter"
-                            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none">
-                </div>
-                <button type="submit" class="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm transition shadow-sm">
-                    Masuk ke Portal
-                </button>
-            </form>
-
-            <!-- Register -->
-            <form id="form-register" action="{{ route('auth.register') }}" method="POST" class="space-y-3.5 {{ $activeTab === 'register' ? '' : 'hidden' }}">
-                @csrf
-                <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Peran Akun</label>
-                    <select name="role" id="reg-role" onchange="toggleRoleFields()"
-                            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white">
-                        <option value="student" {{ old('role') === 'student' ? 'selected' : '' }}>Siswa</option>
-                        <option value="parent" {{ old('role') === 'parent' ? 'selected' : '' }}>Orang Tua / Wali</option>
-                        <option value="teacher" {{ old('role') === 'teacher' ? 'selected' : '' }}>Guru Pengampu</option>
-                    </select>
-                </div>
-                <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Nama Lengkap</label>
-                    <input type="text" name="name" value="{{ old('name') }}" required placeholder="Nama lengkap Anda"
-                           class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">
-                </div>
-                <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Email (@gmail.com)</label>
-                    <input type="email" name="email" value="{{ old('email') }}" required placeholder="nama@gmail.com"
-                           class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">
-                </div>
-                <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Kata Sandi (Minimal 8 Karakter)</label>
-                    <input type="password" name="password" required minlength="8" placeholder="Minimal 8 karakter"
-                           class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">
-                </div>
-
-                <div id="field-student-code">
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Kode Kelas (Opsional)</label>
-                    <input type="text" name="class_code" value="{{ old('class_code') }}" placeholder="Contoh: RS-RPL1"
-                           class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono-code uppercase">
-                </div>
-                <div id="field-parent-code" class="hidden">
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Kode Tautan Anak (Opsional)</label>
-                    <input type="text" name="parent_code" value="{{ old('parent_code') }}" placeholder="Contoh: WALI-DM01"
-                           class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono-code uppercase">
-                </div>
-                <div id="field-teacher-subject" class="hidden">
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Mata Pelajaran</label>
-                    <input type="text" name="subject" value="{{ old('subject') }}" placeholder="Contoh: Basis Data"
-                           class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">
-                </div>
-
-                <button type="submit" class="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm transition">
-                    Buat Akun &amp; Masuk
-                </button>
-            </form>
         </div>
-    </div>
+    </main>
 </div>
 
 @push('scripts')
 <script>
+    const TAB_ON = @json($tabOn), TAB_OFF = @json($tabOff);
     function switchAuthTab(tab) {
         const isLogin = tab === 'login';
         document.getElementById('form-login').classList.toggle('hidden', !isLogin);
         document.getElementById('form-register').classList.toggle('hidden', isLogin);
-        document.getElementById('tab-btn-login').className = isLogin
-            ? 'py-2 text-sm font-bold rounded-lg transition bg-white text-blue-700 shadow-sm'
-            : 'py-2 text-sm font-bold rounded-lg transition text-slate-600';
-        document.getElementById('tab-btn-register').className = !isLogin
-            ? 'py-2 text-sm font-bold rounded-lg transition bg-white text-blue-700 shadow-sm'
-            : 'py-2 text-sm font-bold rounded-lg transition text-slate-600';
+        document.getElementById('tab-btn-login').className = isLogin ? TAB_ON : TAB_OFF;
+        document.getElementById('tab-btn-register').className = !isLogin ? TAB_ON : TAB_OFF;
+    }
+    function selectRole(role) {
+        document.getElementById('reg-role').value = role;
+        document.querySelectorAll('.role-pill').forEach(b => {
+            const on = b.dataset.role === role;
+            b.setAttribute('aria-checked', on ? 'true' : 'false');
+            b.classList.toggle('bg-[#004A99]', on);
+            b.classList.toggle('text-white', on);
+            b.classList.toggle('border-[#004A99]', on);
+            b.classList.toggle('shadow-sm', on);
+            b.classList.toggle('bg-white', !on);
+            b.classList.toggle('text-slate-600', !on);
+            b.classList.toggle('border-slate-200', !on);
+        });
+        toggleRoleFields();
     }
     function toggleRoleFields() {
         const role = document.getElementById('reg-role').value;
@@ -158,7 +160,7 @@
         document.getElementById('login-email').value = email;
         document.getElementById('login-password').value = pass;
     }
-    toggleRoleFields();
+    selectRole(document.getElementById('reg-role').value || 'student');
 </script>
 @endpush
 @endsection
