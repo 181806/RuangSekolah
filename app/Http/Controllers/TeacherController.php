@@ -1,0 +1,622 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Services\RuangSekolahStore;
+use Carbon\Carbon;
+use Illuminate\Http\Request;
+use Illuminate\Support\Str;
+
+class TeacherController extends Controller
+{
+    public function index(Request $request, RuangSekolahStore $store)
+    {
+        $store->runEscalation(false);
+        $data = $store->read();
+        $sessionUser = $request->session()->get('rs_user');
+        $teacher = $store->findUserById($sessionUser['id']) ?? $sessionUser;
+
+        $activeTab = $request->query('tab', 'overview');
+        $classes = array_values(array_filter(
+            $data['classes'],
+            fn ($c) => $c['teacher_id'] === $teacher['id'] || $teacher['id'] === 't_budi01'
+        ));
+        if (empty($classes)) {
+            $classes = $data['classes'];
+        }
+
+        $usersById = [];
+        foreach ($data['users'] as $u) {
+            $usersById[$u['id']] = $u;
+        }
+        $classesById = [];
+        foreach ($data['classes'] as $c) {
+            $classesById[$c['id']] = $c;
+        }
+        $assignmentsById = [];
+        foreach ($data['assignments'] as $a) {
+            $assignmentsById[$a['id']] = $a;
+        }
+
+        $studentIds = [];
+        foreach ($classes as $c) {
+            foreach ($c['student_ids'] as $sid) {
+                $studentIds[$sid] = true;
+            }
+        }
+        $students = array_values(array_filter(
+            $data['users'],
+            fn ($u) => $u['role'] === 'student' && isset($studentIds[$u['id']])
+        ));
+
+        // Analytics drill-down selection
+        $selectedClassId = $request->query('class_id', $classes[0]['id'] ?? '');
+        $selectedClass = $classesById[$selectedClassId] ?? ($classes[0] ?? null);
+        $classStudents = [];
+        if ($selectedClass) {
+            foreach ($selectedClass['student_ids'] as $sid) {
+                if (isset($usersById[$sid])) {
+                    $risk = $store->evaluateStudentRisk($data, $sid, $selectedClass['id']);
+                    $classStudents[] = array_merge($usersById[$sid], ['risk' => $risk]);
+                }
+            }
+        }
+
+        $selectedStudentId = $request->query('student_id', $classStudents[0]['id'] ?? ($students[0]['id'] ?? ''));
+        $selectedStudent = $usersById[$selectedStudentId] ?? null;
+        $selectedStudentRisk = $selectedStudent
+            ? $store->evaluateStudentRisk($data, $selectedStudent['id'], $selectedClass['id'] ?? null)
+            : null;
+
+        // Drill-down charts for selected student
+        $drillGradeChart = ['labels' => [], 'scores' => [], 'kkm' => 75];
+        $drillAttChart = ['labels' => [], 'values' => []];
+        if ($selectedStudent) {
+            $sGrades = $store->getStudentGrades($data, $selectedStudent['id']);
+            if ($selectedClass) {
+                $filteredG = array_values(array_filter($sGrades, fn ($g) => $g['class_id'] === $selectedClass['id']));
+                if (!empty($filteredG)) {
+                    $sGrades = $filteredG;
+                }
+            }
+            $drillGradeChart = [
+                'labels' => array_map(fn ($g) => Str::limit($g['assignment_title'], 18), $sGrades),
+                'scores' => array_map(fn ($g) => (int) $g['score'], $sGrades),
+                'kkm' => 75,
+            ];
+            $drillAttChart = $store->buildAttendanceSeries($data, $selectedStudent['id'], null);
+        }
+
+        // Overview chart (Class averages) & Class Summaries
+        $overviewChartLabels = [];
+        $overviewChartAverages = [];
+        $classSummaries = [];
+        $allScores = [];
+        foreach ($classes as $cls) {
+            $clsAsgIds = array_column(array_filter($data['assignments'], fn ($a) => $a['class_id'] === $cls['id']), 'id');
+            $clsScores = array_column(array_filter($data['grades'], fn ($g) => in_array($g['assignment_id'], $clsAsgIds, true)), 'score');
+            $avg = count($clsScores) > 0 ? round(array_sum($clsScores) / count($clsScores), 1) : 0;
+            $overviewChartLabels[] = $cls['name'];
+            $overviewChartAverages[] = $avg;
+            $allScores = array_merge($allScores, $clsScores);
+
+            $clsHighRisk = 0;
+            foreach ($cls['student_ids'] as $sid) {
+                $r = $store->evaluateStudentRisk($data, $sid, $cls['id']);
+                if ($r['risk_level'] === 'Tinggi') {
+                    $clsHighRisk++;
+                }
+            }
+
+            $classSummaries[] = [
+                'id' => $cls['id'],
+                'name' => $cls['name'],
+                'subject' => $cls['subject'],
+                'code' => $cls['code'],
+                'schedule' => $cls['schedule'],
+                'room' => $cls['room'],
+                'student_count' => count($cls['student_ids']),
+                'avg_score' => $avg,
+                'high_risk_count' => $clsHighRisk,
+            ];
+        }
+        $overallAvg = count($allScores) > 0 ? round(array_sum($allScores) / count($allScores), 1) : 0;
+
+        // Reports enrichment
+        $now = Carbon::now();
+        $reports = array_map(function ($r) use ($usersById, $classesById, $now) {
+            $created = Carbon::parse($r['created_at']);
+            $hoursPassed = (int) floor($created->diffInHours($now));
+            $hoursRemaining = max(0, 48 - $hoursPassed);
+            return array_merge($r, [
+                'student_name' => $usersById[$r['student_id']]['name'] ?? 'Siswa',
+                'class_name' => $classesById[$r['class_id']]['name'] ?? '-',
+                'hours_remaining' => $hoursRemaining,
+                'created_human' => $created->diffForHumans(),
+            ]);
+        }, $data['reports']);
+
+        usort($reports, function ($a, $b) {
+            $order = ['pending' => 0, 'escalated' => 1, 'approved' => 2, 'cancelled' => 3];
+            return ($order[$a['status']] ?? 4) <=> ($order[$b['status']] ?? 4);
+        });
+
+        $pendingReportsCount = count(array_filter($reports, fn ($r) => $r['status'] === 'pending'));
+
+        $studentReports = $selectedStudent
+            ? array_values(array_filter($reports, fn ($r) => $r['student_id'] === $selectedStudent['id']))
+            : $reports;
+
+        $highRiskCount = 0;
+        foreach ($students as $st) {
+            $r = $store->evaluateStudentRisk($data, $st['id']);
+            if ($r['risk_level'] === 'Tinggi') {
+                $highRiskCount++;
+            }
+        }
+
+        // Grades & submissions
+        $grades = array_map(function ($g) use ($usersById, $assignmentsById, $classesById) {
+            $asg = $assignmentsById[$g['assignment_id']] ?? null;
+            $cls = $asg ? ($classesById[$asg['class_id']] ?? null) : null;
+            return array_merge($g, [
+                'student_name' => $usersById[$g['student_id']]['name'] ?? 'Siswa',
+                'assignment_title' => $asg['title'] ?? '-',
+                'kkm' => (int) ($asg['kkm'] ?? 75),
+                'class_name' => $cls['name'] ?? '-',
+            ]);
+        }, array_reverse($data['grades']));
+
+        $attendance = array_map(function ($a) use ($usersById, $classesById) {
+            return array_merge($a, [
+                'student_name' => $usersById[$a['student_id']]['name'] ?? 'Siswa',
+                'class_name' => $classesById[$a['class_id']]['name'] ?? '-',
+            ]);
+        }, array_reverse($data['attendance']));
+
+        $participation = array_map(function ($p) use ($usersById, $classesById) {
+            return array_merge($p, [
+                'student_name' => $usersById[$p['student_id']]['name'] ?? 'Siswa',
+                'class_name' => $classesById[$p['class_id']]['name'] ?? '-',
+            ]);
+        }, array_reverse($data['participation'] ?? []));
+
+        $reflections = array_map(function ($r) use ($usersById, $classesById) {
+            return array_merge($r, [
+                'student_name' => $usersById[$r['student_id']]['name'] ?? 'Siswa',
+                'class_name' => $classesById[$r['class_id']]['name'] ?? '-',
+                'time_human' => Carbon::parse($r['created_at'])->diffForHumans(),
+            ]);
+        }, array_reverse($data['reflections']));
+
+        $submissions = array_map(function ($s) use ($usersById, $assignmentsById) {
+            return array_merge($s, [
+                'student_name' => $usersById[$s['student_id']]['name'] ?? 'Siswa',
+                'assignment_title' => $assignmentsById[$s['assignment_id']]['title'] ?? '-',
+            ]);
+        }, array_reverse($data['submissions'] ?? []));
+
+        return view('teacher.dashboard', [
+            'teacher' => $teacher,
+            'activeTab' => $activeTab,
+            'classes' => $classes,
+            'classSummaries' => $classSummaries,
+            'students' => $students,
+            'usersById' => $usersById,
+            'selectedClass' => $selectedClass,
+            'classStudents' => $classStudents,
+            'selectedStudent' => $selectedStudent,
+            'selectedStudentRisk' => $selectedStudentRisk,
+            'drillGradeChart' => $drillGradeChart,
+            'drillAttChart' => $drillAttChart,
+            'studentReports' => $studentReports,
+            'allReports' => $reports,
+            'assignments' => $data['assignments'],
+            'grades' => $grades,
+            'attendance' => $attendance,
+            'participation' => $participation,
+            'reflections' => $reflections,
+            'submissions' => $submissions,
+            'metrics' => [
+                'total_classes' => count($classes),
+                'total_students' => count($students),
+                'overall_avg' => $overallAvg,
+                'pending_reports' => $pendingReportsCount,
+                'high_risk_count' => $highRiskCount,
+            ],
+            'overviewChart' => [
+                'labels' => $overviewChartLabels,
+                'averages' => $overviewChartAverages,
+                'kkm' => 75,
+            ],
+        ]);
+    }
+
+    public function createClass(Request $request, RuangSekolahStore $store)
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'min:3', 'max:100'],
+            'subject' => ['required', 'string', 'max:60'],
+            'grade_level' => ['required', 'string', 'max:30'],
+            'schedule' => ['required', 'string', 'max:80'],
+            'room' => ['nullable', 'string', 'max:50'],
+        ]);
+
+        $data = $store->read();
+        $teacher = $request->session()->get('rs_user');
+        $code = $store->generateUniqueClassCode($data);
+
+        $data['classes'][] = [
+            'id' => 'cls_' . strtolower(Str::random(6)),
+            'name' => trim($validated['name']),
+            'subject' => trim($validated['subject']),
+            'grade_level' => trim($validated['grade_level']),
+            'schedule' => trim($validated['schedule']),
+            'room' => trim($validated['room'] ?? 'Lab Multimedia'),
+            'code' => $code,
+            'is_locked' => false,
+            'teacher_id' => $teacher['id'],
+            'student_ids' => [],
+            'created_at' => Carbon::now()->toIso8601String(),
+        ];
+
+        $store->write($data);
+
+        return redirect()->route('teacher.dashboard', ['tab' => 'classes'])
+            ->with('success', "Kelas baru berhasil dibuat dengan kode {$code}.");
+    }
+
+    public function toggleClassLock(string $classId, RuangSekolahStore $store)
+    {
+        $data = $store->read();
+        $msg = 'Status kelas diperbarui.';
+        foreach ($data['classes'] as &$cls) {
+            if ($cls['id'] === $classId) {
+                $cls['is_locked'] = !$cls['is_locked'];
+                $msg = $cls['is_locked'] ? "Kode kelas {$cls['code']} dikunci." : "Kode kelas {$cls['code']} dibuka.";
+                break;
+            }
+        }
+        unset($cls);
+        $store->write($data);
+
+        return redirect()->route('teacher.dashboard', ['tab' => 'classes'])->with('success', $msg);
+    }
+
+    public function resetClassCode(string $classId, RuangSekolahStore $store)
+    {
+        $data = $store->read();
+        $newCode = $store->generateUniqueClassCode($data);
+        foreach ($data['classes'] as &$cls) {
+            if ($cls['id'] === $classId) {
+                $cls['code'] = $newCode;
+                break;
+            }
+        }
+        unset($cls);
+        $store->write($data);
+
+        return redirect()->route('teacher.dashboard', ['tab' => 'classes'])
+            ->with('success', "Kode kelas direset menjadi {$newCode}.");
+    }
+
+    public function createAssignment(Request $request, RuangSekolahStore $store)
+    {
+        $validated = $request->validate([
+            'class_id' => ['required', 'string'],
+            'title' => ['required', 'string', 'min:3', 'max:120'],
+            'type' => ['required', 'in:Tugas,Kuis,Praktikum,Ujian'],
+            'due_date' => ['required', 'date'],
+            'kkm' => ['required', 'integer', 'min:50', 'max:100'],
+            'description' => ['nullable', 'string', 'max:300'],
+        ]);
+
+        $data = $store->read();
+        $data['assignments'][] = [
+            'id' => 'asg_' . strtolower(Str::random(6)),
+            'class_id' => $validated['class_id'],
+            'title' => trim($validated['title']),
+            'type' => $validated['type'],
+            'due_date' => $validated['due_date'],
+            'kkm' => (int) $validated['kkm'],
+            'description' => trim($validated['description'] ?? 'Kerjakan sesuai panduan kelas.'),
+            'created_at' => Carbon::now()->toIso8601String(),
+        ];
+
+        $store->write($data);
+
+        return redirect()->route('teacher.dashboard', ['tab' => 'grades'])
+            ->with('success', 'Tugas dan tenggat diteruskan ke Student Hub.');
+    }
+
+    public function saveGrade(Request $request, RuangSekolahStore $store)
+    {
+        $validated = $request->validate([
+            'assignment_id' => ['required', 'string'],
+            'student_id' => ['required', 'string'],
+            'score' => ['required', 'integer', 'min:0', 'max:100'],
+            'feedback' => ['nullable', 'string', 'max:300'],
+        ]);
+
+        $data = $store->read();
+        $assignment = null;
+        foreach ($data['assignments'] as $a) {
+            if ($a['id'] === $validated['assignment_id']) {
+                $assignment = $a;
+                break;
+            }
+        }
+        if (!$assignment) {
+            return back()->with('error', 'Penilaian tidak ditemukan.');
+        }
+
+        $updated = false;
+        foreach ($data['grades'] as &$g) {
+            if ($g['assignment_id'] === $validated['assignment_id'] && $g['student_id'] === $validated['student_id']) {
+                $g['score'] = (int) $validated['score'];
+                $g['feedback'] = trim($validated['feedback'] ?? '');
+                $g['graded_at'] = Carbon::now()->toIso8601String();
+                $updated = true;
+                break;
+            }
+        }
+        unset($g);
+
+        if (!$updated) {
+            $data['grades'][] = [
+                'id' => 'grd_' . strtolower(Str::random(6)),
+                'assignment_id' => $validated['assignment_id'],
+                'student_id' => $validated['student_id'],
+                'score' => (int) $validated['score'],
+                'feedback' => trim($validated['feedback'] ?? ''),
+                'graded_at' => Carbon::now()->toIso8601String(),
+            ];
+        }
+
+        $kkm = (int) ($assignment['kkm'] ?? 75);
+        $extraMsg = '';
+        if ((int) $validated['score'] < $kkm) {
+            $student = $store->findUserById($validated['student_id']);
+            $sName = $student['name'] ?? 'Siswa';
+            $risk = $store->evaluateStudentRisk($data, $validated['student_id'], $assignment['class_id']);
+            $store->createAnalysisReport(
+                $data,
+                $validated['student_id'],
+                $assignment['class_id'],
+                "Perhatian Khusus: {$assignment['title']} ({$validated['score']}/{$kkm})",
+                "{$sName} memperoleh nilai {$validated['score']} pada {$assignment['title']} (di bawah KKM {$kkm}). Tingkat risiko saat ini: {$risk['risk_level']}.",
+                "Lakukan sesi latihan terfokus 30 menit pada materi {$assignment['title']} dan pantau pengerjaan tugas berikutnya.",
+                "Meningkatkan penguasaan materi {$assignment['title']} hingga melampaui KKM {$kkm}.",
+                "Kehadiran tercatat {$risk['attendance_rate']}% dengan partisipasi {$risk['participation_score']}.",
+                $risk['risk_level']
+            );
+            $extraMsg = ' Draf analisis risiko masuk ke Analytics & Verification.';
+        }
+
+        $store->write($data);
+
+        return redirect()->route('teacher.dashboard', ['tab' => 'grades'])
+            ->with('success', 'Nilai siswa disimpan.' . $extraMsg);
+    }
+
+    public function saveNonAcademic(Request $request, RuangSekolahStore $store)
+    {
+        $validated = $request->validate([
+            'student_id' => ['required', 'string'],
+            'class_id' => ['required', 'string'],
+            'attendance_status' => ['required', 'in:Hadir,Izin,Alpha'],
+            'participation_score' => ['required', 'integer', 'min:0', 'max:100'],
+            'note' => ['nullable', 'string', 'max:250'],
+        ]);
+
+        $data = $store->read();
+        $now = Carbon::now();
+
+        $data['attendance'][] = [
+            'id' => 'att_' . strtolower(Str::random(6)),
+            'student_id' => $validated['student_id'],
+            'class_id' => $validated['class_id'],
+            'date' => $now->format('Y-m-d'),
+            'time' => $now->format('H:i'),
+            'status' => $validated['attendance_status'],
+            'note' => trim($validated['note'] ?? 'Dicatat oleh guru pengampu.'),
+        ];
+
+        $data['participation'][] = [
+            'id' => 'prt_' . strtolower(Str::random(6)),
+            'student_id' => $validated['student_id'],
+            'class_id' => $validated['class_id'],
+            'score' => (int) $validated['participation_score'],
+            'note' => trim($validated['note'] ?? 'Observasi keaktifan kelas.'),
+            'recorded_at' => $now->toIso8601String(),
+        ];
+
+        $store->write($data);
+
+        return redirect()->route('teacher.dashboard', ['tab' => 'monitoring'])
+            ->with('success', 'Data kehadiran dan partisipasi siswa berhasil diperbarui.');
+    }
+
+    public function importCsv(Request $request, RuangSekolahStore $store)
+    {
+        $request->validate([
+            'csv_file' => ['required', 'file', 'mimes:csv,txt', 'max:2048'],
+            'import_type' => ['required', 'in:grades,non_academic'],
+        ]);
+
+        $data = $store->read();
+        $handle = fopen($request->file('csv_file')->getRealPath(), 'r');
+        if (!$handle) {
+            return back()->with('error', 'File CSV tidak dapat dibaca.');
+        }
+
+        $header = fgetcsv($handle);
+        $imported = 0;
+        $now = Carbon::now();
+
+        while (($row = fgetcsv($handle)) !== false) {
+            if (count($row) < 3) {
+                continue;
+            }
+            $studentEmail = strtolower(trim($row[0]));
+            $student = null;
+            foreach ($data['users'] as $u) {
+                if (strtolower($u['email']) === $studentEmail && $u['role'] === 'student') {
+                    $student = $u;
+                    break;
+                }
+            }
+            if (!$student) {
+                continue;
+            }
+
+            if ($request->input('import_type') === 'grades') {
+                $asgId = trim($row[1]);
+                $score = max(0, min(100, (int) $row[2]));
+                $feedback = trim($row[3] ?? 'Diimpor via CSV.');
+                $data['grades'][] = [
+                    'id' => 'grd_' . strtolower(Str::random(6)),
+                    'assignment_id' => $asgId ?: ($data['assignments'][0]['id'] ?? 'asg_01'),
+                    'student_id' => $student['id'],
+                    'score' => $score,
+                    'feedback' => $feedback,
+                    'graded_at' => $now->toIso8601String(),
+                ];
+                $imported++;
+            } else {
+                $classId = trim($row[1]) ?: ($data['classes'][0]['id'] ?? 'cls_rpl1');
+                $status = in_array(trim($row[2]), ['Hadir', 'Izin', 'Alpha'], true) ? trim($row[2]) : 'Hadir';
+                $partScore = max(0, min(100, (int) ($row[3] ?? 80)));
+                $data['attendance'][] = [
+                    'id' => 'att_' . strtolower(Str::random(6)),
+                    'student_id' => $student['id'],
+                    'class_id' => $classId,
+                    'date' => $now->format('Y-m-d'),
+                    'time' => $now->format('H:i'),
+                    'status' => $status,
+                    'note' => 'Diimpor via CSV.',
+                ];
+                $data['participation'][] = [
+                    'id' => 'prt_' . strtolower(Str::random(6)),
+                    'student_id' => $student['id'],
+                    'class_id' => $classId,
+                    'score' => $partScore,
+                    'note' => 'Diimpor via CSV.',
+                    'recorded_at' => $now->toIso8601String(),
+                ];
+                $imported++;
+            }
+        }
+        fclose($handle);
+
+        $store->write($data);
+
+        return redirect()->route('teacher.dashboard', ['tab' => 'grades'])
+            ->with('success', "Berhasil mengimpor {$imported} baris data dari CSV.");
+    }
+
+    public function downloadCsvTemplate()
+    {
+        $csv = "student_email,assignment_or_class_id,score_or_status,feedback_or_participation\n"
+             . "dimas.pratama@gmail.com,asg_03,82,Pengerjaan rapi dan tepat waktu\n"
+             . "nadia.kusuma@gmail.com,asg_03,94,Sangat baik\n";
+
+        return response($csv, 200, [
+            'Content-Type' => 'text/csv',
+            'Content-Disposition' => 'attachment; filename="template_impor_ruangsekolah.csv"',
+        ]);
+    }
+
+    public function createReport(Request $request, RuangSekolahStore $store)
+    {
+        $validated = $request->validate([
+            'student_id' => ['required', 'string'],
+            'class_id' => ['required', 'string'],
+            'title' => ['required', 'string', 'min:4', 'max:120'],
+            'message' => ['required', 'string', 'min:6', 'max:400'],
+            'action_steps' => ['required', 'string', 'min:6', 'max:400'],
+            'goal' => ['required', 'string', 'min:6', 'max:300'],
+            'achievement' => ['required', 'string', 'min:6', 'max:300'],
+            'risk_level' => ['required', 'in:Rendah,Sedang,Tinggi'],
+        ]);
+
+        $data = $store->read();
+        $store->createAnalysisReport(
+            $data,
+            $validated['student_id'],
+            $validated['class_id'],
+            trim($validated['title']),
+            trim($validated['message']),
+            trim($validated['action_steps']),
+            trim($validated['goal']),
+            trim($validated['achievement']),
+            $validated['risk_level']
+        );
+        $store->write($data);
+
+        return redirect()->route('teacher.dashboard', [
+            'tab' => 'verification',
+            'class_id' => $validated['class_id'],
+            'student_id' => $validated['student_id'],
+        ])->with('success', 'Draf laporan analisis ditambahkan ke antrean tinjauan.');
+    }
+
+    public function handleReportAction(Request $request, string $reportId, RuangSekolahStore $store)
+    {
+        $validated = $request->validate([
+            'action' => ['required', 'in:approve,adjust,cancel'],
+            'teacher_note' => ['nullable', 'string', 'max:400'],
+            'action_steps' => ['nullable', 'string', 'max:400'],
+        ]);
+
+        $data = $store->read();
+        $now = Carbon::now()->toIso8601String();
+        $msg = 'Keputusan verifikasi diproses.';
+
+        foreach ($data['reports'] as &$r) {
+            if ($r['id'] !== $reportId) {
+                continue;
+            }
+            if ($validated['action'] === 'approve') {
+                $r['status'] = 'approved';
+                $r['status_label'] = 'Terverifikasi Guru';
+                $r['verified_at'] = $now;
+                if (!empty($validated['teacher_note'])) {
+                    $r['teacher_note'] = trim($validated['teacher_note']);
+                }
+                $msg = 'Laporan disetujui dengan label Terverifikasi Guru dan diteruskan ke Orang Tua serta Siswa.';
+            } elseif ($validated['action'] === 'adjust') {
+                $r['status'] = 'approved';
+                $r['status_label'] = 'Terverifikasi Guru';
+                $r['verified_at'] = $now;
+                if (!empty($validated['action_steps'])) {
+                    $r['action_steps'] = trim($validated['action_steps']);
+                }
+                $r['teacher_note'] = trim($validated['teacher_note'] ?? 'Telah disesuaikan oleh guru pengampu.');
+                $msg = 'Penyesuaian guru disimpan dengan label Terverifikasi Guru dan diteruskan ke Orang Tua serta Siswa.';
+            } elseif ($validated['action'] === 'cancel') {
+                $r['status'] = 'cancelled';
+                $r['status_label'] = 'Dibatalkan (Evaluasi Ulang)';
+                $r['reanalyze_requested'] = true;
+                $r['teacher_note'] = trim($validated['teacher_note'] ?? 'Dibatalkan guru dan dikembalikan untuk evaluasi ulang.');
+                $msg = 'Laporan dibatalkan, tidak diteruskan ke Orang Tua maupun Siswa, dan ditandai untuk evaluasi ulang.';
+            }
+            break;
+        }
+        unset($r);
+
+        $store->write($data);
+
+        return back()->with('success', $msg);
+    }
+
+    public function checkEscalation(RuangSekolahStore $store)
+    {
+        $count = $store->runEscalation(false);
+        $msg = $count > 0
+            ? "{$count} laporan melewati batas 48 jam telah diteruskan otomatis dengan label Belum Diverifikasi Guru."
+            : 'Seluruh laporan pending masih dalam batas waktu tinjauan 48 jam.';
+
+        return back()->with('success', $msg);
+    }
+}
