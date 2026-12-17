@@ -161,7 +161,7 @@ class TeacherController extends Controller
         }
 
         // Grades & submissions
-        $grades = array_map(function ($g) use ($usersById, $assignmentsById, $classesById) {
+        $grades = $this->sortDesc(array_map(function ($g) use ($usersById, $assignmentsById, $classesById) {
             $asg = $assignmentsById[$g['assignment_id']] ?? null;
             $cls = $asg ? ($classesById[$asg['class_id']] ?? null) : null;
             return array_merge($g, [
@@ -170,46 +170,183 @@ class TeacherController extends Controller
                 'kkm' => (int) ($asg['kkm'] ?? 75),
                 'class_name' => $cls['name'] ?? '-',
             ]);
-        }, $data['grades']);
-        usort($grades, fn ($a, $b) => strcmp($b['graded_at'] ?? '', $a['graded_at'] ?? ''));
+        }, $data['grades']), fn ($g) => $g['graded_at'] ?? '');
 
-        $attendance = array_map(function ($a) use ($usersById, $classesById) {
+        $attendance = $this->sortDesc(array_map(function ($a) use ($usersById, $classesById) {
             return array_merge($a, [
                 'student_name' => $usersById[$a['student_id']]['name'] ?? 'Siswa',
                 'class_name' => $classesById[$a['class_id']]['name'] ?? '-',
             ]);
-        }, $data['attendance']);
-        usort($attendance, fn ($a, $b) => strcmp(($b['date'] ?? '').' '.($b['time'] ?? '00:00'), ($a['date'] ?? '').' '.($a['time'] ?? '00:00')));
+        }, $data['attendance']), fn ($a) => ($a['date'] ?? '').' '.($a['time'] ?? '00:00'));
 
-        $participation = array_map(function ($p) use ($usersById, $classesById) {
+        $participation = $this->sortDesc(array_map(function ($p) use ($usersById, $classesById) {
             return array_merge($p, [
                 'student_name' => $usersById[$p['student_id']]['name'] ?? 'Siswa',
                 'class_name' => $classesById[$p['class_id']]['name'] ?? '-',
             ]);
-        }, $data['participation'] ?? []);
-        usort($participation, fn ($a, $b) => strcmp($b['recorded_at'] ?? '', $a['recorded_at'] ?? ''));
+        }, $data['participation'] ?? []), fn ($p) => $p['recorded_at'] ?? '');
 
-        $reflections = array_map(function ($r) use ($usersById, $classesById) {
+        $reflections = $this->sortDesc(array_map(function ($r) use ($usersById, $classesById) {
             return array_merge($r, [
                 'student_name' => $usersById[$r['student_id']]['name'] ?? 'Siswa',
                 'class_name' => $classesById[$r['class_id']]['name'] ?? '-',
-                'time_human' => Carbon::parse($r['created_at'])->diffForHumans(),
+                'time_human' => Carbon::parse($r['created_at'])->locale('id')->diffForHumans(),
             ]);
-        }, $data['reflections']);
-        usort($reflections, fn ($a, $b) => strcmp($b['created_at'] ?? '', $a['created_at'] ?? ''));
+        }, $data['reflections']), fn ($r) => $r['created_at'] ?? '');
 
-        $submissions = array_map(function ($s) use ($usersById, $assignmentsById) {
+        $submissions = $this->sortDesc(array_map(function ($s) use ($usersById, $assignmentsById) {
             return array_merge($s, [
                 'student_name' => $usersById[$s['student_id']]['name'] ?? 'Siswa',
                 'assignment_title' => $assignmentsById[$s['assignment_id']]['title'] ?? '-',
             ]);
-        }, $data['submissions'] ?? []);
-        usort($submissions, fn ($a, $b) => strcmp($b['submitted_at'] ?? ($b['created_at'] ?? ''), $a['submitted_at'] ?? ($a['created_at'] ?? '')));
+        }, $data['submissions'] ?? []), fn ($s) => $s['submitted_at'] ?? $s['updated_at'] ?? $s['created_at'] ?? '');
 
-        $assignments = $data['assignments'];
-        usort($assignments, fn ($a, $b) => strcmp($a['due_date'] ?? '', $b['due_date'] ?? ''));
+        // Submission index & per-assignment completion stats
+        $submittedMap = [];
+        foreach ($data['submissions'] ?? [] as $s) {
+            $submittedMap[$s['assignment_id'].'|'.$s['student_id']] = $s['status'] ?? 'Belum Mulai';
+        }
+        $gradedMap = [];
+        foreach ($data['grades'] as $g) {
+            $gradedMap[$g['assignment_id'].'|'.$g['student_id']] = true;
+        }
+
+        $totalExpectedSubs = 0;
+        $totalCompletedSubs = 0;
+        $missingSubmissions = [];
+        $assignments = $this->sortAsc(array_map(function ($a) use ($classesById, $usersById, $submittedMap, $gradedMap, &$totalExpectedSubs, &$totalCompletedSubs, &$missingSubmissions) {
+            $cls = $classesById[$a['class_id']] ?? null;
+            $clsStudentIds = $cls['student_ids'] ?? [];
+            $doneCount = 0;
+            foreach ($clsStudentIds as $sid) {
+                $key = $a['id'].'|'.$sid;
+                $st = $submittedMap[$key] ?? 'Belum Mulai';
+                if ($st === 'Selesai' || isset($gradedMap[$key])) {
+                    $doneCount++;
+                } else {
+                    $missingSubmissions[] = [
+                        'student_id' => $sid,
+                        'student_name' => $usersById[$sid]['name'] ?? 'Siswa',
+                        'class_name' => $cls['name'] ?? '-',
+                        'assignment_title' => $a['title'],
+                        'due_date' => $a['due_date'] ?? '',
+                        'status' => $st,
+                    ];
+                }
+            }
+            $totalSt = count($clsStudentIds);
+            $totalExpectedSubs += $totalSt;
+            $totalCompletedSubs += $doneCount;
+            return array_merge($a, [
+                'class_name' => $cls['name'] ?? '-',
+                'submitted_count' => $doneCount,
+                'total_students' => $totalSt,
+                'submit_percent' => $totalSt > 0 ? (int) round(($doneCount / $totalSt) * 100) : 0,
+            ]);
+        }, $data['assignments']), fn ($a) => $a['due_date'] ?? '');
+
+        $missingSubmissions = $this->sortAsc($missingSubmissions, fn ($m) => $m['due_date'] ?? '');
+        $submissionStats = [
+            'completed' => $totalCompletedSubs,
+            'missing' => max(0, $totalExpectedSubs - $totalCompletedSubs),
+            'total' => $totalExpectedSubs,
+            'percent' => $totalExpectedSubs > 0 ? (int) round(($totalCompletedSubs / $totalExpectedSubs) * 100) : 0,
+            'missing_list' => $missingSubmissions,
+        ];
+
+        // Overall attendance rate
+        $attTotal = count($data['attendance']);
+        $attHadir = count(array_filter($data['attendance'], fn ($a) => ($a['status'] ?? '') === 'Hadir'));
+        $overallAttendanceRate = $attTotal > 0 ? (int) round(($attHadir / $attTotal) * 100) : 0;
+
+        // Semester 1 (Ganjil: Jul-Dec) vs Semester 2 (Genap: Jan-Jun) dynamic comparison
+        $ganjilBuckets = [];
+        $genapBuckets = [];
+        $chronoGrades = $this->sortAsc($grades, fn ($g) => $g['graded_at'] ?? '');
+        foreach ($chronoGrades as $g) {
+            $month = !empty($g['graded_at']) ? (int) Carbon::parse($g['graded_at'])->format('n') : 7;
+            $asgLabel = Str::limit($g['assignment_title'], 16);
+            if ($month >= 7) {
+                $ganjilBuckets[$asgLabel][] = (float) $g['score'];
+            } else {
+                $genapBuckets[$asgLabel][] = (float) $g['score'];
+            }
+        }
+        $slotCount = max(count($ganjilBuckets), count($genapBuckets));
+        $ganjilVals = array_values(array_map(fn ($arr) => round(array_sum($arr) / count($arr), 1), $ganjilBuckets));
+        $genapVals = array_values(array_map(fn ($arr) => round(array_sum($arr) / count($arr), 1), $genapBuckets));
+        $ganjilKeys = array_keys($ganjilBuckets);
+        $genapKeys = array_keys($genapBuckets);
+        $semLabels = [];
+        $semGanjil = [];
+        $semGenap = [];
+        for ($i = 0; $i < $slotCount; $i++) {
+            $semLabels[] = $ganjilKeys[$i] ?? $genapKeys[$i] ?? ('Penilaian '.($i + 1));
+            $semGanjil[] = $ganjilVals[$i] ?? null;
+            $semGenap[] = $genapVals[$i] ?? null;
+        }
+        $trendText = 'Belum ada data nilai untuk dibandingkan.';
+        if (count($ganjilVals) >= 2 && count($genapVals) === 0) {
+            $diff = round(end($ganjilVals) - $ganjilVals[0], 1);
+            $dir = $diff >= 0 ? "naik +{$diff}" : "turun {$diff}";
+            $trendText = "Semester 1 (Ganjil) {$dir} poin dari penilaian awal; data Semester 2 belum tersedia.";
+        } elseif (count($ganjilVals) > 0 && count($genapVals) > 0) {
+            $avg1 = round(array_sum($ganjilVals) / count($ganjilVals), 1);
+            $avg2 = round(array_sum($genapVals) / count($genapVals), 1);
+            $diff = round($avg2 - $avg1, 1);
+            $dir = $diff >= 0 ? "+{$diff}" : "{$diff}";
+            $trendText = "Rata-rata Semester 2 ({$avg2}) vs Semester 1 ({$avg1}): selisih {$dir} poin.";
+        } elseif (count($ganjilVals) === 1 || count($genapVals) === 1) {
+            $trendText = "Tercatat {$slotCount} penilaian; tambahkan nilai berikutnya untuk melihat tren.";
+        }
+        $semesterChart = [
+            'labels' => $semLabels,
+            'ganjil' => $semGanjil,
+            'genap' => $semGenap,
+            'kkm' => (int) ($data['school']['kkm_default'] ?? 75),
+            'trend_text' => $trendText,
+        ];
+
+        // Dynamic Risk Heatmap across teacher's classes
+        $urgentReportByStudent = [];
+        foreach ($reports as $rep) {
+            if (in_array($rep['status'], ['pending', 'escalated'], true) && !isset($urgentReportByStudent[$rep['student_id']])) {
+                $urgentReportByStudent[$rep['student_id']] = $rep;
+            }
+        }
+        $riskHeatmap = [];
+        foreach ($classes as $cls) {
+            foreach ($cls['student_ids'] as $sid) {
+                if (!isset($usersById[$sid])) continue;
+                $r = $store->evaluateStudentRisk($data, $sid, $cls['id']);
+                $rep = $urgentReportByStudent[$sid] ?? null;
+                $riskHeatmap[] = [
+                    'student_id' => $sid,
+                    'student_name' => $usersById[$sid]['name'],
+                    'class_id' => $cls['id'],
+                    'class_name' => $cls['name'],
+                    'risk_level' => $r['risk_level'],
+                    'avg_score' => $r['avg_score'],
+                    'attendance_rate' => $r['attendance_rate'],
+                    'hours_remaining' => $rep['hours_remaining'] ?? null,
+                    'report_status' => $rep['status'] ?? null,
+                ];
+            }
+        }
+        $riskOrder = ['Tinggi' => 0, 'Sedang' => 1, 'Rendah' => 2];
+        $priorityStudents = array_values(array_filter($riskHeatmap, fn ($h) => $h['risk_level'] !== 'Rendah'));
+        usort($priorityStudents, function ($a, $b) use ($riskOrder) {
+            $cmp = ($riskOrder[$a['risk_level']] ?? 3) <=> ($riskOrder[$b['risk_level']] ?? 3);
+            return $cmp !== 0 ? $cmp : ($a['avg_score'] <=> $b['avg_score']);
+        });
+        $priorityStudents = array_slice($priorityStudents, 0, 3);
+
+        $school = $data['school'] ?? ['name' => 'SMK 1', 'kkm_default' => 75];
+        $todayLabel = $now->copy()->locale('id')->translatedFormat('d F Y');
 
         return view('teacher.dashboard', [
+            'school' => $school,
+            'todayLabel' => $todayLabel,
             'teacher' => $teacher,
             'activeTab' => $activeTab,
             'classes' => $classes,
@@ -230,17 +367,22 @@ class TeacherController extends Controller
             'participation' => $participation,
             'reflections' => $reflections,
             'submissions' => $submissions,
+            'submissionStats' => $submissionStats,
+            'semesterChart' => $semesterChart,
+            'riskHeatmap' => $riskHeatmap,
+            'priorityStudents' => $priorityStudents,
             'metrics' => [
                 'total_classes' => count($classes),
                 'total_students' => count($students),
                 'overall_avg' => $overallAvg,
+                'attendance_rate' => $overallAttendanceRate,
                 'pending_reports' => $pendingReportsCount,
                 'high_risk_count' => $highRiskCount,
             ],
             'overviewChart' => [
                 'labels' => $overviewChartLabels,
                 'averages' => $overviewChartAverages,
-                'kkm' => 75,
+                'kkm' => (int) ($school['kkm_default'] ?? 75),
             ],
         ]);
     }
@@ -631,5 +773,19 @@ class TeacherController extends Controller
             : 'Seluruh laporan pending masih dalam batas waktu tinjauan 48 jam.';
 
         return back()->with('success', $msg);
+    }
+
+    private function sortDesc(array $rows, callable $key): array
+    {
+        $rows = array_values($rows);
+        usort($rows, fn ($a, $b) => strcmp((string) $key($b), (string) $key($a)));
+        return $rows;
+    }
+
+    private function sortAsc(array $rows, callable $key): array
+    {
+        $rows = array_values($rows);
+        usort($rows, fn ($a, $b) => strcmp((string) $key($a), (string) $key($b)));
+        return $rows;
     }
 }

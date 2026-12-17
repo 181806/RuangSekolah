@@ -15,7 +15,10 @@ class StudentController extends Controller
         $data = $store->read();
         $sessionUser = $request->session()->get('rs_user');
         $student = $store->findUserById($sessionUser['id']) ?? $sessionUser;
-        $activeTab = $request->query('tab', 'overview');
+        $activeTab = $request->query('tab', 'today');
+        if (!in_array($activeTab, ['today', 'tasks', 'feedback'], true)) {
+            $activeTab = 'today';
+        }
 
         $classes = $store->getStudentClasses($data, $student['id']);
         $classIds = array_column($classes, 'id');
@@ -24,8 +27,7 @@ class StudentController extends Controller
             $classesById[$c['id']] = $c;
         }
 
-        $grades = $store->getStudentGrades($data, $student['id']);
-        usort($grades, fn ($a, $b) => strcmp($b['graded_at'] ?? '', $a['graded_at'] ?? ''));
+        $grades = $this->sortDesc($store->getStudentGrades($data, $student['id']), fn ($g) => $g['graded_at'] ?? '');
         $risk = $store->evaluateStudentRisk($data, $student['id']);
 
         $submissionsByAsg = [];
@@ -39,7 +41,7 @@ class StudentController extends Controller
             $gradesByAsg[$g['assignment_id']] = $g;
         }
 
-        $assignments = array_values(array_map(function ($a) use ($classesById, $submissionsByAsg, $gradesByAsg) {
+        $assignments = array_map(function ($a) use ($classesById, $submissionsByAsg, $gradesByAsg) {
             $sub = $submissionsByAsg[$a['id']] ?? null;
             return array_merge($a, [
                 'class_name' => $classesById[$a['class_id']]['name'] ?? '-',
@@ -48,15 +50,14 @@ class StudentController extends Controller
                 'submission' => $sub,
                 'grade' => $gradesByAsg[$a['id']] ?? null,
             ]);
-        }, array_filter($data['assignments'], fn ($a) => in_array($a['class_id'], $classIds, true))));
-        usort($assignments, fn ($a, $b) => strcmp($a['due_date'] ?? '', $b['due_date'] ?? ''));
+        }, array_filter($data['assignments'], fn ($a) => in_array($a['class_id'], $classIds, true)));
+        $assignments = $this->sortAsc($assignments, fn ($a) => $a['due_date'] ?? '');
 
-        $attendance = array_values(array_map(function ($att) use ($classesById) {
+        $attendance = $this->sortDesc(array_map(function ($att) use ($classesById) {
             return array_merge($att, [
                 'class_name' => $classesById[$att['class_id']]['name'] ?? '-',
             ]);
-        }, array_filter($data['attendance'], fn ($a) => $a['student_id'] === $student['id'])));
-        usort($attendance, fn ($a, $b) => strcmp(($b['date'] ?? '').' '.($b['time'] ?? '00:00'), ($a['date'] ?? '').' '.($a['time'] ?? '00:00')));
+        }, array_filter($data['attendance'], fn ($a) => $a['student_id'] === $student['id'])), fn ($a) => ($a['date'] ?? '').' '.($a['time'] ?? '00:00'));
 
         $todayStr = Carbon::now()->format('Y-m-d');
         $checkedInTodayClassIds = array_column(
@@ -64,43 +65,51 @@ class StudentController extends Controller
             'class_id'
         );
 
-        $reflections = array_values(array_map(function ($r) use ($classesById) {
+        $reflections = $this->sortDesc(array_map(function ($r) use ($classesById) {
             return array_merge($r, [
                 'class_name' => $classesById[$r['class_id']]['name'] ?? '-',
-                'time_human' => Carbon::parse($r['created_at'])->diffForHumans(),
+                'time_human' => Carbon::parse($r['created_at'])->locale('id')->diffForHumans(),
             ]);
-        }, array_filter($data['reflections'], fn ($r) => $r['student_id'] === $student['id'])));
-        usort($reflections, fn ($a, $b) => strcmp($b['created_at'] ?? '', $a['created_at'] ?? ''));
+        }, array_filter($data['reflections'], fn ($r) => $r['student_id'] === $student['id'])), fn ($r) => $r['created_at'] ?? '');
 
         // Teacher-Verified or Auto-Escalated Reports forwarded to Student Hub
         $visibleStatuses = ['approved', 'escalated'];
-        $reports = array_values(array_map(function ($r) use ($classesById) {
+        $reports = $this->sortDesc(array_map(function ($r) use ($classesById) {
             return array_merge($r, [
                 'class_name' => $classesById[$r['class_id']]['name'] ?? '-',
-                'time_human' => Carbon::parse($r['verified_at'] ?? $r['escalated_at'] ?? $r['created_at'])->diffForHumans(),
+                'time_human' => Carbon::parse($r['verified_at'] ?? $r['escalated_at'] ?? $r['created_at'])->locale('id')->diffForHumans(),
             ]);
         }, array_filter(
             $data['reports'],
             fn ($r) => $r['student_id'] === $student['id'] && in_array($r['status'], $visibleStatuses, true)
-        )));
-        usort($reports, fn ($a, $b) => strcmp(
-            $b['verified_at'] ?? $b['escalated_at'] ?? $b['created_at'] ?? '',
-            $a['verified_at'] ?? $a['escalated_at'] ?? $a['created_at'] ?? ''
-        ));
+        )), fn ($r) => $r['verified_at'] ?? $r['escalated_at'] ?? $r['created_at'] ?? '');
 
         $smartSchedule = $store->buildSmartSchedule($data, $student['id']);
         $attSeries = $store->buildAttendanceSeries($data, $student['id']);
 
-        $chartGrades = array_reverse($grades); // chronological for chart
+        $chartGrades = $this->sortAsc($grades, fn ($g) => $g['graded_at'] ?? '');
         $gradeChart = [
             'labels' => array_map(fn ($g) => Str::limit($g['assignment_title'], 18), $chartGrades),
             'scores' => array_map(fn ($g) => (int) $g['score'], $chartGrades),
-            'kkm' => 75,
+            'kkm' => (int) ($data['school']['kkm_default'] ?? 75),
         ];
 
         $completedTasks = count(array_filter($assignments, fn ($a) => $a['progress_status'] === 'Selesai'));
+        $activities = $smartSchedule['activities'] ?? [];
+        $actDone = count(array_filter($activities, fn ($act) => !empty($act['completed'])));
+        $actTotal = count($activities);
+        $activityStats = [
+            'completed' => $actDone,
+            'total' => $actTotal,
+            'percent' => $actTotal > 0 ? (int) round(($actDone / $actTotal) * 100) : 0,
+        ];
+        $recommendedTask = $smartSchedule['priority'][0] ?? null;
+        $school = $data['school'] ?? ['name' => 'SMK 1', 'kkm_default' => 75];
+        $todayLabel = Carbon::now()->locale('id')->translatedFormat('d F Y');
 
         return view('student.dashboard', [
+            'school' => $school,
+            'todayLabel' => $todayLabel,
             'student' => $student,
             'activeTab' => $activeTab,
             'classes' => $classes,
@@ -111,7 +120,9 @@ class StudentController extends Controller
             'reflections' => $reflections,
             'reports' => $reports,
             'priorityTasks' => $smartSchedule['priority'],
-            'activities' => $smartSchedule['activities'],
+            'activities' => $activities,
+            'activityStats' => $activityStats,
+            'recommendedTask' => $recommendedTask,
             'risk' => $risk,
             'metrics' => [
                 'total_classes' => count($classes),
@@ -321,5 +332,19 @@ class StudentController extends Controller
         $store->write($data);
 
         return back()->with('success', 'Reflection Check-in tersimpan.' . $extraMsg);
+    }
+
+    private function sortDesc(array $rows, callable $key): array
+    {
+        $rows = array_values($rows);
+        usort($rows, fn ($a, $b) => strcmp((string) $key($b), (string) $key($a)));
+        return $rows;
+    }
+
+    private function sortAsc(array $rows, callable $key): array
+    {
+        $rows = array_values($rows);
+        usort($rows, fn ($a, $b) => strcmp((string) $key($a), (string) $key($b)));
+        return $rows;
     }
 }

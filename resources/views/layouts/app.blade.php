@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-    <script src="https://cdn.tailwindcss.com?plugins=line-clamp"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
     <script>
         tailwind.config = {
             theme: {
@@ -20,7 +20,9 @@
                         display: ['"Plus Jakarta Sans"', 'Inter', 'sans-serif'],
                     },
                     colors: {
-                        brand: { DEFAULT: '#004A99', 50: '#EEF5FF', 100: '#D9E8FB', 600: '#0A5CB8', 700: '#004A99', 800: '#003D7F', 900: '#002E61' },
+                        brand: { DEFAULT: '#1769AA', light: '#EAF4FF', 600: '#1B7BC9', 700: '#1769AA', 800: '#12558C', 900: '#0D3F69' },
+                        mint: { DEFAULT: '#8DD6B0', dark: '#047857' },
+                        sun: { DEFAULT: '#F7C95C', bg: '#FFFBEB', dark: '#92400E' },
                     }
                 }
             }
@@ -29,26 +31,26 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
     <link rel="stylesheet" href="{{ asset('css/app.css') }}">
 </head>
-<body class="bg-slate-50/80 text-slate-700 antialiased selection:bg-sky-100 selection:text-brand">
+<body class="bg-[#F7FAFC] text-slate-700 antialiased selection:bg-[#EAF4FF] selection:text-[#1769AA]">
     @if (session('success'))
-        <div id="flash-toast" class="fixed top-4 right-4 z-50 max-w-md bg-white text-slate-800 border-l-4 border-emerald-500 px-4 py-3 rounded-xl shadow-lg flex items-start gap-3 transition-all">
-            <span class="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">&#10003;</span>
+        <div id="flash-toast" class="fixed top-4 right-4 z-50 max-w-md bg-white text-slate-800 border border-[#8DD6B0] border-l-4 border-l-[#047857] px-4 py-3 rounded-xl shadow-lg flex items-start gap-3 transition-opacity">
+            <span class="w-5 h-5 rounded-full bg-emerald-50 text-[#047857] flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">&#10003;</span>
             <div class="text-sm leading-relaxed">{{ session('success') }}</div>
-            <button onclick="this.parentElement.remove()" class="text-slate-400 hover:text-slate-700 ml-2">&times;</button>
+            <button type="button" onclick="this.parentElement.remove()" class="text-slate-400 hover:text-slate-700 ml-2">&times;</button>
         </div>
     @endif
 
     @if (session('error'))
-        <div id="flash-toast-err" class="fixed top-4 right-4 z-50 max-w-md bg-white text-slate-800 border-l-4 border-rose-500 px-4 py-3 rounded-xl shadow-lg flex items-start gap-3 transition-all">
-            <span class="w-5 h-5 rounded-full bg-rose-100 text-rose-700 flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">!</span>
+        <div id="flash-toast-err" class="fixed top-4 right-4 z-50 max-w-md bg-white text-slate-800 border border-[#FDA4AF] border-l-4 border-l-[#E11D48] px-4 py-3 rounded-xl shadow-lg flex items-start gap-3 transition-opacity">
+            <span class="w-5 h-5 rounded-full bg-rose-50 text-[#E11D48] flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">!</span>
             <div class="text-sm leading-relaxed">{{ session('error') }}</div>
-            <button onclick="this.parentElement.remove()" class="text-slate-400 hover:text-slate-700 ml-2">&times;</button>
+            <button type="button" onclick="this.parentElement.remove()" class="text-slate-400 hover:text-slate-700 ml-2">&times;</button>
         </div>
     @endif
 
     @if ($errors->any())
-        <div class="fixed top-4 right-4 z-50 max-w-md bg-white text-slate-800 border-l-4 border-rose-500 px-4 py-3 rounded-xl shadow-lg text-sm">
-            <div class="font-bold text-rose-700 mb-1">Periksa kembali input Anda:</div>
+        <div class="fixed top-4 right-4 z-50 max-w-md bg-white text-slate-800 border border-[#FDA4AF] border-l-4 border-l-[#E11D48] px-4 py-3 rounded-xl shadow-lg text-sm">
+            <div class="font-bold text-[#E11D48] mb-1">Periksa kembali input Anda:</div>
             <ul class="list-disc list-inside space-y-0.5 text-slate-600">
                 @foreach ($errors->all() as $err)
                     <li>{{ $err }}</li>
@@ -74,11 +76,7 @@
             if (btn) {
                 const orig = btn.innerHTML;
                 btn.innerHTML = 'Tersalin';
-                btn.classList.add('bg-emerald-500', 'text-white', 'border-emerald-500');
-                setTimeout(() => {
-                    btn.innerHTML = orig;
-                    btn.classList.remove('bg-emerald-500', 'text-white', 'border-emerald-500');
-                }, 1500);
+                setTimeout(() => { btn.innerHTML = orig; }, 1400);
             }
         }
 
@@ -91,22 +89,74 @@
             if (el) el.classList.add('hidden');
         }
 
-        const RS_COLORS = { primary: '#004A99', sky: '#0EA5E9', amber: '#F59E0B' };
+        function rsToggleSidebar(forceClose) {
+            const sb = document.getElementById('rs-sidebar');
+            const bd = document.getElementById('rs-backdrop');
+            if (!sb || !bd) return;
+            const open = forceClose ? false : !sb.classList.contains('is-open');
+            sb.classList.toggle('is-open', open);
+            bd.classList.toggle('hidden', !open);
+        }
+
+        function rsSwitchTab(group, tab, e) {
+            if (e) e.preventDefault();
+            document.querySelectorAll('[data-tab-panel="' + group + '"]').forEach(p => {
+                p.classList.toggle('hidden', p.dataset.tab !== tab);
+            });
+            document.querySelectorAll('[data-tab-btn="' + group + '"]').forEach(b => {
+                const active = b.dataset.tab === tab;
+                b.setAttribute('aria-selected', active ? 'true' : 'false');
+                if (active) {
+                    const t = document.getElementById('rs-topbar-title');
+                    const d = document.getElementById('rs-topbar-desc');
+                    if (t && b.dataset.tabTitle) t.textContent = b.dataset.tabTitle;
+                    if (d && b.dataset.tabDesc) d.textContent = b.dataset.tabDesc;
+                }
+            });
+            const url = new URL(window.location);
+            url.searchParams.set('tab', tab);
+            history.replaceState(null, '', url);
+            rsToggleSidebar(true);
+            window.dispatchEvent(new Event('resize'));
+        }
+
+        const RS_COLORS = { primary: '#1769AA', sky: '#0EA5E9', mint: '#8DD6B0', yellow: '#F7C95C', rose: '#E11D48' };
         const RS_GRID = 'rgba(148,163,184,0.18)';
 
         function rsChartDefaults() {
             if (!window.Chart) return;
             Chart.defaults.font.family = 'Inter, system-ui, sans-serif';
             Chart.defaults.font.size = 12;
-            Chart.defaults.color = '#64748b';
+            Chart.defaults.color = '#64748B';
         }
 
         function rsScales(max) {
             return {
-                y: { beginAtZero: true, max: max, border: { display: false }, grid: { color: RS_GRID, drawTicks: false }, ticks: { padding: 8 } },
+                y: { beginAtZero: true, max: max ?? 100, border: { display: false }, grid: { color: RS_GRID, drawTicks: false }, ticks: { padding: 8, stepSize: 25 } },
                 x: { border: { display: false }, grid: { display: false }, ticks: { padding: 6, maxRotation: 0, autoSkip: true } }
             };
         }
+
+        const rsPointValuePlugin = {
+            id: 'rsPointValuePlugin',
+            afterDatasetsDraw(chart) {
+                const { ctx } = chart;
+                const ds = chart.data.datasets[0];
+                if (!ds || ds._hideLabels) return;
+                const meta = chart.getDatasetMeta(0);
+                ctx.save();
+                ctx.font = '600 11px Inter, system-ui, sans-serif';
+                ctx.fillStyle = '#0F172A';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'bottom';
+                meta.data.forEach((pt, idx) => {
+                    const val = ds.data[idx];
+                    if (val === null || val === undefined) return;
+                    ctx.fillText(String(val), pt.x, pt.y - 7);
+                });
+                ctx.restore();
+            }
+        };
 
         function renderSmoothLineChart(canvasId, labels, values, options = {}) {
             rsChartDefaults();
@@ -114,32 +164,36 @@
             if (!ctx || !window.Chart) return;
             const c2d = ctx.getContext('2d');
             const color = options.color || RS_COLORS.primary;
-            const gradient = c2d.createLinearGradient(0, 0, 0, 240);
-            gradient.addColorStop(0, options.fillTop || 'rgba(0, 74, 153, 0.16)');
-            gradient.addColorStop(1, options.fillBottom || 'rgba(0, 74, 153, 0)');
+            const gradient = c2d.createLinearGradient(0, 0, 0, 220);
+            gradient.addColorStop(0, options.fillTop || 'rgba(23, 105, 170, 0.14)');
+            gradient.addColorStop(1, options.fillBottom || 'rgba(23, 105, 170, 0)');
+
+            const safeLabels = labels.length ? labels : ['Belum ada data'];
+            const safeValues = values.length ? values : [0];
 
             const datasets = [{
-                label: options.label || 'Statistik',
-                data: values.length ? values : [0],
+                label: options.label || 'Nilai',
+                data: safeValues,
                 borderColor: color,
                 backgroundColor: gradient,
-                borderWidth: 2.25,
+                borderWidth: 2.5,
                 tension: 0.35,
                 fill: true,
-                pointBackgroundColor: '#ffffff',
+                pointBackgroundColor: '#FFFFFF',
                 pointBorderColor: color,
-                pointBorderWidth: 2,
-                pointRadius: 3.5,
-                pointHoverRadius: 5.5
+                pointBorderWidth: 2.25,
+                pointRadius: 4,
+                pointHoverRadius: 6,
+                _hideLabels: !options.showPointLabels || !values.length
             }];
 
             if (options.kkm) {
                 datasets.push({
                     label: 'KKM ' + options.kkm,
-                    data: (labels.length ? labels : ['']).map(() => options.kkm),
-                    borderColor: RS_COLORS.amber,
+                    data: safeLabels.map(() => options.kkm),
+                    borderColor: RS_COLORS.yellow,
                     borderDash: [6, 5],
-                    borderWidth: 1.75,
+                    borderWidth: 2,
                     pointRadius: 0,
                     tension: 0,
                     fill: false
@@ -147,54 +201,89 @@
             }
 
             new Chart(ctx, {
-                type: options.type || 'line',
-                data: { labels: labels.length ? labels : ['Belum ada data'], datasets },
+                type: 'line',
+                data: { labels: safeLabels, datasets },
+                plugins: options.showPointLabels ? [rsPointValuePlugin] : [],
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
+                    layout: { padding: { top: options.showPointLabels ? 18 : 6 } },
                     interaction: { mode: 'index', intersect: false },
                     scales: rsScales(options.max ?? 100),
                     plugins: {
-                        legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, padding: 16 } },
-                        tooltip: { backgroundColor: '#0f172a', padding: 10, cornerRadius: 8, titleFont: { weight: '600' } }
+                        legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, padding: 14 } },
+                        tooltip: { backgroundColor: '#0F172A', padding: 10, cornerRadius: 8 }
                     }
                 }
             });
         }
 
-        function renderBarChart(canvasId, labels, values, options = {}) {
+        function renderSemesterChart(canvasId, labels, ganjil, genap, kkm) {
             rsChartDefaults();
             const ctx = document.getElementById(canvasId);
             if (!ctx || !window.Chart) return;
-            const datasets = [{
-                label: options.label || 'Rata-rata',
-                data: values.length ? values : [0],
-                backgroundColor: values.map(v => options.kkm && v < options.kkm ? 'rgba(244,63,94,0.75)' : RS_COLORS.primary),
-                borderRadius: 8,
-                maxBarThickness: 44
-            }];
-            if (options.kkm) {
-                datasets.push({ type: 'line', label: 'KKM ' + options.kkm, data: labels.map(() => options.kkm), borderColor: RS_COLORS.amber, borderDash: [6, 5], borderWidth: 1.75, pointRadius: 0, tension: 0.35 });
-            }
+            const c2d = ctx.getContext('2d');
+            const grad = c2d.createLinearGradient(0, 0, 0, 230);
+            grad.addColorStop(0, 'rgba(23, 105, 170, 0.14)');
+            grad.addColorStop(1, 'rgba(23, 105, 170, 0)');
+
+            const safeLabels = labels.length ? labels : ['Belum ada data'];
+            const datasets = [
+                {
+                    label: 'Semester 1 (Ganjil)',
+                    data: ganjil.length ? ganjil : [0],
+                    borderColor: RS_COLORS.primary,
+                    backgroundColor: grad,
+                    borderWidth: 2.5,
+                    tension: 0.35,
+                    fill: true,
+                    spanGaps: true,
+                    pointBackgroundColor: '#FFFFFF',
+                    pointBorderColor: RS_COLORS.primary,
+                    pointBorderWidth: 2,
+                    pointRadius: 4,
+                    pointHoverRadius: 6
+                },
+                {
+                    label: 'Semester 2 (Genap)',
+                    data: genap.length ? genap : [],
+                    borderColor: RS_COLORS.sky,
+                    backgroundColor: 'transparent',
+                    borderWidth: 2.25,
+                    tension: 0.35,
+                    fill: false,
+                    spanGaps: true,
+                    pointBackgroundColor: '#FFFFFF',
+                    pointBorderColor: RS_COLORS.sky,
+                    pointBorderWidth: 2,
+                    pointRadius: 4,
+                    pointHoverRadius: 6
+                },
+                {
+                    label: 'KKM ' + (kkm || 75),
+                    data: safeLabels.map(() => kkm || 75),
+                    borderColor: RS_COLORS.yellow,
+                    borderDash: [6, 5],
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    fill: false
+                }
+            ];
+
             new Chart(ctx, {
-                type: 'bar',
-                data: { labels: labels.length ? labels : ['Belum ada data'], datasets },
+                type: 'line',
+                data: { labels: safeLabels, datasets },
                 options: {
-                    responsive: true, maintainAspectRatio: false,
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
                     scales: rsScales(100),
-                    plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, padding: 16 } } }
+                    plugins: {
+                        legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, padding: 14 } },
+                        tooltip: { backgroundColor: '#0F172A', padding: 10, cornerRadius: 8 }
+                    }
                 }
             });
-        }
-
-        // Client-side tab switching (no reload) while keeping ?tab= deep links working
-        function rsSwitchTab(group, tab) {
-            document.querySelectorAll('[data-tab-panel="' + group + '"]').forEach(p => p.classList.toggle('hidden', p.dataset.tab !== tab));
-            document.querySelectorAll('[data-tab-btn="' + group + '"]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab ? 'true' : 'false'));
-            const url = new URL(window.location);
-            url.searchParams.set('tab', tab);
-            history.replaceState(null, '', url);
-            window.dispatchEvent(new Event('resize'));
         }
 
         setTimeout(() => {

@@ -7,19 +7,19 @@
 @php
     $activeTab = session('tab', $initialTab ?? 'login');
     $oldRole = old('role', 'student');
-    $tabOn = 'py-2.5 text-sm font-semibold rounded-lg transition bg-white text-[#004A99] shadow-sm';
+    $tabOn = 'py-2.5 text-sm font-semibold rounded-lg transition bg-white text-[#1769AA] shadow-sm';
     $tabOff = 'py-2.5 text-sm font-semibold rounded-lg transition text-slate-500 hover:text-slate-800';
     $demo = [
-        ['Guru', 'Budi Santoso', 'budi.santoso@gmail.com', 'guru12345', 'bg-blue-50 text-[#004A99]'],
-        ['Siswa', 'Dimas Pratama', 'dimas.pratama@gmail.com', 'siswa1234', 'bg-sky-50 text-sky-700'],
-        ['Orang Tua', 'Ibu Ratna', 'ratna.dewi@gmail.com', 'ortu12345', 'bg-amber-50 text-amber-700'],
+        ['Guru', 'Budi Santoso', 'budi.santoso@gmail.com', 'guru12345', 'bg-[#EAF4FF] text-[#1769AA]'],
+        ['Siswa', 'Dimas Pratama', 'dimas.pratama@gmail.com', 'siswa1234', 'bg-emerald-50 text-[#047857]'],
+        ['Orang Tua', 'Ibu Ratna', 'ratna.dewi@gmail.com', 'ortu12345', 'bg-[#FFFBEB] text-[#92400E]'],
     ];
 @endphp
 <div class="min-h-screen grid lg:grid-cols-2 bg-white">
     {{-- Visual panel --}}
     <aside class="relative hidden lg:block">
         <img src="{{ asset('images/collab-school.jpg') }}" alt="Suasana belajar di sekolah" class="absolute inset-0 w-full h-full object-cover">
-        <div class="absolute inset-0 bg-gradient-to-t from-[#002E61]/90 via-[#004A99]/55 to-sky-500/20"></div>
+        <div class="absolute inset-0 bg-gradient-to-t from-[#0D3F69]/92 via-[#1769AA]/60 to-[#0EA5E9]/20"></div>
         <div class="relative h-full flex flex-col justify-end p-12 xl:p-16 text-white">
             <span class="inline-flex w-fit items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur border border-white/25 text-xs font-semibold">
                 <span class="w-1.5 h-1.5 rounded-full bg-amber-300"></span> Teacher Hub · Student Hub · Parent Hub
@@ -35,7 +35,7 @@
             <a href="{{ route('landing') }}" class="bg-white">
                 <img src="{{ asset('images/logo-ruangsekolah.png') }}" alt="RuangSekolah" class="h-11 sm:h-12 w-auto object-contain">
             </a>
-            <a href="{{ route('landing') }}" class="text-sm font-medium text-slate-500 hover:text-[#004A99] transition">&larr; Beranda</a>
+            <a href="{{ route('landing') }}" class="text-sm font-medium text-slate-500 hover:text-[#1769AA] transition">&larr; Beranda</a>
         </div>
 
         <div class="flex-1 flex items-center justify-center py-10">
@@ -139,9 +139,9 @@
         document.querySelectorAll('.role-pill').forEach(b => {
             const on = b.dataset.role === role;
             b.setAttribute('aria-checked', on ? 'true' : 'false');
-            b.classList.toggle('bg-[#004A99]', on);
+            b.classList.toggle('bg-[#1769AA]', on);
             b.classList.toggle('text-white', on);
-            b.classList.toggle('border-[#004A99]', on);
+            b.classList.toggle('border-[#1769AA]', on);
             b.classList.toggle('shadow-sm', on);
             b.classList.toggle('bg-white', !on);
             b.classList.toggle('text-slate-600', !on);

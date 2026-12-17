@@ -17,6 +17,9 @@ class ParentController extends Controller
         $parent = $store->findUserById($sessionUser['id']) ?? $sessionUser;
 
         $activeTab = $request->query('tab', 'home');
+        if (!in_array($activeTab, ['home', 'reports', 'academic'], true)) {
+            $activeTab = 'home';
+        }
         $highlightReportId = $request->query('report_id');
 
         $linkedIds = $parent['linked_student_ids'] ?? [];
@@ -57,8 +60,7 @@ class ParentController extends Controller
             $cid = $activeChild['id'];
             $childClasses = $store->getStudentClasses($data, $cid);
             $classIds = array_column($childClasses, 'id');
-            $childGrades = $store->getStudentGrades($data, $cid);
-            usort($childGrades, fn ($a, $b) => strcmp($b['graded_at'] ?? '', $a['graded_at'] ?? ''));
+            $childGrades = $this->sortDesc($store->getStudentGrades($data, $cid), fn ($g) => $g['graded_at'] ?? '');
             $risk = $store->evaluateStudentRisk($data, $cid);
 
             $subsByAsg = [];
@@ -72,36 +74,30 @@ class ParentController extends Controller
                 $gradesByAsg[$g['assignment_id']] = $g['score'];
             }
 
-            $childAssignments = array_values(array_map(function ($a) use ($classesById, $subsByAsg, $gradesByAsg) {
+            $childAssignments = $this->sortAsc(array_map(function ($a) use ($classesById, $subsByAsg, $gradesByAsg) {
                 return array_merge($a, [
                     'subject' => $classesById[$a['class_id']]['subject'] ?? '-',
                     'progress_status' => $subsByAsg[$a['id']] ?? 'Belum Mulai',
                     'score' => $gradesByAsg[$a['id']] ?? null,
                 ]);
-            }, array_filter($data['assignments'], fn ($a) => in_array($a['class_id'], $classIds, true))));
-            usort($childAssignments, fn ($a, $b) => strcmp($a['due_date'] ?? '', $b['due_date'] ?? ''));
+            }, array_filter($data['assignments'], fn ($a) => in_array($a['class_id'], $classIds, true))), fn ($a) => $a['due_date'] ?? '');
 
-            $childAttendance = array_values(array_map(function ($att) use ($classesById) {
+            $childAttendance = $this->sortDesc(array_map(function ($att) use ($classesById) {
                 return array_merge($att, [
                     'class_name' => $classesById[$att['class_id']]['name'] ?? '-',
                 ]);
-            }, array_filter($data['attendance'], fn ($a) => $a['student_id'] === $cid)));
-            usort($childAttendance, fn ($a, $b) => strcmp(($b['date'] ?? '').' '.($b['time'] ?? '00:00'), ($a['date'] ?? '').' '.($a['time'] ?? '00:00')));
+            }, array_filter($data['attendance'], fn ($a) => $a['student_id'] === $cid)), fn ($a) => ($a['date'] ?? '').' '.($a['time'] ?? '00:00'));
 
             $visibleStatuses = ['approved', 'escalated'];
-            $childReports = array_values(array_map(function ($r) use ($classesById) {
+            $childReports = $this->sortDesc(array_map(function ($r) use ($classesById) {
                 return array_merge($r, [
                     'class_name' => $classesById[$r['class_id']]['name'] ?? '-',
-                    'time_human' => Carbon::parse($r['verified_at'] ?? $r['escalated_at'] ?? $r['created_at'])->diffForHumans(),
+                    'time_human' => Carbon::parse($r['verified_at'] ?? $r['escalated_at'] ?? $r['created_at'])->locale('id')->diffForHumans(),
                 ]);
             }, array_filter(
                 $data['reports'],
                 fn ($r) => $r['student_id'] === $cid && in_array($r['status'], $visibleStatuses, true)
-            )));
-            usort($childReports, fn ($a, $b) => strcmp(
-                $b['verified_at'] ?? $b['escalated_at'] ?? $b['created_at'] ?? '',
-                $a['verified_at'] ?? $a['escalated_at'] ?? $a['created_at'] ?? ''
-            ));
+            )), fn ($r) => $r['verified_at'] ?? $r['escalated_at'] ?? $r['created_at'] ?? '');
 
             // Priority unread message for top of Home
             foreach ($childReports as $rep) {
@@ -121,16 +117,39 @@ class ParentController extends Controller
 
             $dynamicNudges = $store->buildDynamicParentNudges($data, $cid, $childReports);
 
-            $chartGrades = array_reverse($childGrades); // chronological for chart
+            $chartGrades = $this->sortAsc($childGrades, fn ($g) => $g['graded_at'] ?? '');
             $gradeChart = [
                 'labels' => array_map(fn ($g) => Str::limit($g['assignment_title'], 18), $chartGrades),
                 'scores' => array_map(fn ($g) => (int) $g['score'], $chartGrades),
-                'kkm' => 75,
+                'kkm' => (int) ($data['school']['kkm_default'] ?? 75),
             ];
             $attChart = $store->buildAttendanceSeries($data, $cid);
         }
 
+        $now = Carbon::now();
+        $monthPrefix = $now->format('Y-m');
+        $monthAtt = array_values(array_filter($childAttendance, fn ($a) => str_starts_with($a['date'] ?? '', $monthPrefix)));
+        $attScope = count($monthAtt) > 0 ? $monthAtt : $childAttendance;
+        $attScopeLabel = count($monthAtt) > 0 ? 'Hadir bulan ini' : 'Hadir tercatat';
+        $hadirCount = count(array_filter($attScope, fn ($a) => ($a['status'] ?? '') === 'Hadir'));
+        $izinCount = count(array_filter($attScope, fn ($a) => ($a['status'] ?? '') === 'Izin'));
+        $alphaCount = count(array_filter($attScope, fn ($a) => ($a['status'] ?? '') === 'Alpha'));
+        $attTotalCount = count($attScope);
+        $attendanceSummary = [
+            'hadir' => $hadirCount,
+            'izin' => $izinCount,
+            'alpha' => $alphaCount,
+            'total' => $attTotalCount,
+            'percent' => $attTotalCount > 0 ? (int) round(($hadirCount / $attTotalCount) * 100) : 0,
+            'label' => $attScopeLabel,
+        ];
+
+        $school = $data['school'] ?? ['name' => 'SMK 1', 'kkm_default' => 75];
+        $todayLabel = $now->copy()->locale('id')->translatedFormat('d F Y');
+
         return view('parent.dashboard', [
+            'school' => $school,
+            'todayLabel' => $todayLabel,
             'parent' => $parent,
             'activeTab' => $activeTab,
             'highlightReportId' => $highlightReportId,
@@ -140,6 +159,7 @@ class ParentController extends Controller
             'grades' => $childGrades,
             'assignments' => $childAssignments,
             'attendance' => $childAttendance,
+            'attendanceSummary' => $attendanceSummary,
             'reports' => $childReports,
             'unreadPriorityReport' => $unreadPriorityReport,
             'nudges' => $dynamicNudges,
@@ -232,5 +252,19 @@ class ParentController extends Controller
         $store->write($data);
 
         return back()->with('success', 'Status panduan pendampingan diperbarui.');
+    }
+
+    private function sortDesc(array $rows, callable $key): array
+    {
+        $rows = array_values($rows);
+        usort($rows, fn ($a, $b) => strcmp((string) $key($b), (string) $key($a)));
+        return $rows;
+    }
+
+    private function sortAsc(array $rows, callable $key): array
+    {
+        $rows = array_values($rows);
+        usort($rows, fn ($a, $b) => strcmp((string) $key($a), (string) $key($b)));
+        return $rows;
     }
 }
