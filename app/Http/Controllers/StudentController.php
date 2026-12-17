@@ -20,14 +20,52 @@ class StudentController extends Controller
             $activeTab = 'today';
         }
 
-        $classes = $store->getStudentClasses($data, $student['id']);
+        $usersById = [];
+        foreach ($data['users'] as $u) {
+            $usersById[$u['id']] = $u;
+        }
+        $shortTeacher = function (?string $fullName): string {
+            if (!$fullName) return 'Guru';
+            $clean = trim(preg_replace('/,.*/', '', $fullName));
+            $parts = preg_split('/\s+/', $clean);
+            $first = $parts[0] ?? 'Guru';
+            $female = ['Sari', 'Rina', 'Ratna', 'Dewi', 'Nadia', 'Alya', 'Citra', 'Maya', 'Intan', 'Putri', 'Siti', 'Ani', 'Winda', 'Hana'];
+            $prefix = in_array($first, $female, true) ? 'Bu' : 'Pak';
+            return "{$prefix} {$first}";
+        };
+        $subjectHex = [
+            'Dasar Desain Grafis' => '#1769AA',
+            'Matematika' => '#4F46E5',
+            'Bahasa Indonesia' => '#059669',
+            'Bahasa Inggris' => '#D97706',
+            'Informatika' => '#0284C7',
+        ];
+
+        $classes = array_map(function ($c) use ($usersById, $shortTeacher) {
+            $tName = $usersById[$c['teacher_id']]['name'] ?? 'Guru';
+            return array_merge($c, [
+                'teacher_name' => $tName,
+                'teacher_short' => $shortTeacher($tName),
+            ]);
+        }, $store->getStudentClasses($data, $student['id']));
         $classIds = array_column($classes, 'id');
         $classesById = [];
         foreach ($data['classes'] as $c) {
-            $classesById[$c['id']] = $c;
+            $tName = $usersById[$c['teacher_id']]['name'] ?? 'Guru';
+            $classesById[$c['id']] = array_merge($c, [
+                'teacher_name' => $tName,
+                'teacher_short' => $shortTeacher($tName),
+            ]);
         }
 
-        $grades = $this->sortDesc($store->getStudentGrades($data, $student['id']), fn ($g) => $g['graded_at'] ?? '');
+        $grades = $this->sortDesc(array_map(function ($g) use ($classesById) {
+            $cls = $classesById[$g['class_id'] ?? ''] ?? null;
+            return array_merge($g, [
+                'class_name' => $cls['name'] ?? ($g['class_name'] ?? '-'),
+                'subject' => $cls['subject'] ?? ($g['subject'] ?? 'Umum'),
+                'teacher_name' => $cls['teacher_name'] ?? 'Guru',
+            ]);
+        }, $store->getStudentGrades($data, $student['id'])), fn ($g) => $g['graded_at'] ?? '');
         $risk = $store->evaluateStudentRisk($data, $student['id']);
 
         $submissionsByAsg = [];
@@ -46,6 +84,8 @@ class StudentController extends Controller
             return array_merge($a, [
                 'class_name' => $classesById[$a['class_id']]['name'] ?? '-',
                 'subject' => $classesById[$a['class_id']]['subject'] ?? '-',
+                'teacher_name' => $classesById[$a['class_id']]['teacher_name'] ?? 'Guru',
+                'teacher_short' => $classesById[$a['class_id']]['teacher_short'] ?? 'Guru',
                 'progress_status' => $sub['status'] ?? 'Belum Mulai',
                 'submission' => $sub,
                 'grade' => $gradesByAsg[$a['id']] ?? null,
@@ -56,18 +96,24 @@ class StudentController extends Controller
         $attendance = $this->sortDesc(array_map(function ($att) use ($classesById) {
             return array_merge($att, [
                 'class_name' => $classesById[$att['class_id']]['name'] ?? '-',
+                'subject' => $classesById[$att['class_id']]['subject'] ?? 'Umum',
             ]);
         }, array_filter($data['attendance'], fn ($a) => $a['student_id'] === $student['id'])), fn ($a) => ($a['date'] ?? '').' '.($a['time'] ?? '00:00'));
 
         $todayStr = Carbon::now()->format('Y-m-d');
-        $checkedInTodayClassIds = array_column(
-            array_filter($attendance, fn ($a) => $a['date'] === $todayStr),
-            'class_id'
-        );
+        $todayRecords = array_values(array_filter($attendance, fn ($a) => ($a['date'] ?? '') === $todayStr));
+        $checkedInTodayClassIds = array_column($todayRecords, 'class_id');
+        $todayAttendance = $todayRecords[0] ?? null;
+        $pendingCheckInClasses = array_values(array_filter(
+            $classes,
+            fn ($c) => !in_array($c['id'], $checkedInTodayClassIds, true)
+        ));
 
         $reflections = $this->sortDesc(array_map(function ($r) use ($classesById) {
             return array_merge($r, [
                 'class_name' => $classesById[$r['class_id']]['name'] ?? '-',
+                'subject' => $classesById[$r['class_id']]['subject'] ?? 'Umum',
+                'teacher_name' => $classesById[$r['class_id']]['teacher_name'] ?? 'Guru',
                 'time_human' => Carbon::parse($r['created_at'])->locale('id')->diffForHumans(),
             ]);
         }, array_filter($data['reflections'], fn ($r) => $r['student_id'] === $student['id'])), fn ($r) => $r['created_at'] ?? '');
@@ -77,6 +123,8 @@ class StudentController extends Controller
         $reports = $this->sortDesc(array_map(function ($r) use ($classesById) {
             return array_merge($r, [
                 'class_name' => $classesById[$r['class_id']]['name'] ?? '-',
+                'subject' => $classesById[$r['class_id']]['subject'] ?? 'Umum',
+                'teacher_name' => $classesById[$r['class_id']]['teacher_name'] ?? 'Guru',
                 'time_human' => Carbon::parse($r['verified_at'] ?? $r['escalated_at'] ?? $r['created_at'])->locale('id')->diffForHumans(),
             ]);
         }, array_filter(
@@ -94,7 +142,48 @@ class StudentController extends Controller
             'kkm' => (int) ($data['school']['kkm_default'] ?? 75),
         ];
 
+        $school = $data['school'] ?? ['name' => 'SMK 1', 'kkm_default' => 75];
+        $kkm = (int) ($school['kkm_default'] ?? 75);
+
+        // Kartu 5 Mata Pelajaran Saya & grafik perbandingan per mapel
+        $subjectCards = [];
+        $subjLabels = [];
+        $subjScores = [];
+        $subjColors = [];
+        foreach ($classes as $cls) {
+            $subj = $cls['subject'] ?? 'Umum';
+            $clsGrades = array_values(array_filter($grades, fn ($g) => ($g['class_id'] ?? '') === $cls['id']));
+            $avg = count($clsGrades) > 0 ? round(array_sum(array_column($clsGrades, 'score')) / count($clsGrades), 1) : null;
+            $pendingCount = count(array_filter($assignments, fn ($a) => $a['class_id'] === $cls['id'] && $a['progress_status'] !== 'Selesai'));
+            $status = 'netral';
+            if ($avg !== null) {
+                $status = $avg >= $kkm ? 'aman' : ($avg >= ($kkm - 5) ? 'pantau' : 'risiko');
+            }
+            $subjectCards[] = [
+                'class_id' => $cls['id'],
+                'class_name' => $cls['name'],
+                'subject' => $subj,
+                'teacher_name' => $cls['teacher_name'],
+                'teacher_short' => $cls['teacher_short'],
+                'avg_score' => $avg,
+                'pending_tasks' => $pendingCount,
+                'status' => $status,
+            ];
+            $subjLabels[] = $subj === 'Dasar Desain Grafis' ? 'Desain Grafis' : $subj;
+            $subjScores[] = $avg ?? 0;
+            $subjColors[] = $subjectHex[$subj] ?? '#1769AA';
+        }
+        $subjectChart = [
+            'labels' => $subjLabels,
+            'scores' => $subjScores,
+            'colors' => $subjColors,
+            'kkm' => $kkm,
+        ];
+
         $completedTasks = count(array_filter($assignments, fn ($a) => $a['progress_status'] === 'Selesai'));
+        $totalTasks = count($assignments);
+        $taskPercent = $totalTasks > 0 ? (int) round(($completedTasks / $totalTasks) * 100) : 0;
+
         $activities = $smartSchedule['activities'] ?? [];
         $actDone = count(array_filter($activities, fn ($act) => !empty($act['completed'])));
         $actTotal = count($activities);
@@ -103,20 +192,54 @@ class StudentController extends Controller
             'total' => $actTotal,
             'percent' => $actTotal > 0 ? (int) round(($actDone / $actTotal) * 100) : 0,
         ];
-        $recommendedTask = $smartSchedule['priority'][0] ?? null;
-        $school = $data['school'] ?? ['name' => 'SMK 1', 'kkm_default' => 75];
+
+        // Rekomendasi belajar prioritas (utamakan mapel terendah di bawah KKM)
+        $recommendedTask = null;
+        $belowKkm = array_values(array_filter($subjectCards, fn ($sc) => $sc['avg_score'] !== null && $sc['avg_score'] < $kkm));
+        usort($belowKkm, fn ($a, $b) => $a['avg_score'] <=> $b['avg_score']);
+        if (!empty($belowKkm)) {
+            $lowest = $belowKkm[0];
+            $recommendedTask = [
+                'title' => "Fokus {$lowest['subject']} (30 menit)",
+                'reason' => "Rata-rata {$lowest['avg_score']} (di bawah KKM {$kkm}). Jadwalkan latihan terarah hari ini.",
+                'slot' => '18.30 - 19.00',
+                'subject' => $lowest['subject'],
+                'priority' => $lowest['status'] === 'risiko' ? 'Tinggi' : 'Sedang',
+            ];
+        } elseif (!empty($smartSchedule['priority'][0])) {
+            $p0 = $smartSchedule['priority'][0];
+            $recommendedTask = array_merge($p0, ['subject' => $p0['subject'] ?? ($classes[0]['subject'] ?? 'Umum')]);
+        } elseif (!empty($reports[0])) {
+            $recommendedTask = [
+                'title' => $reports[0]['title'],
+                'reason' => $reports[0]['action_steps'] ?? $reports[0]['message'] ?? '',
+                'slot' => '16.00 - 16.30',
+                'subject' => $reports[0]['subject'] ?? 'Umum',
+                'priority' => $reports[0]['risk_level'] ?? 'Sedang',
+            ];
+        }
+
         $todayLabel = Carbon::now()->locale('id')->translatedFormat('d F Y');
+        $primaryClass = $classes[0] ?? null;
+        $studentSubtitle = $primaryClass
+            ? $primaryClass['name'] . ' · ' . count($classes) . ' Mata Pelajaran'
+            : 'Belum tergabung di kelas';
 
         return view('student.dashboard', [
             'school' => $school,
             'todayLabel' => $todayLabel,
+            'studentSubtitle' => $studentSubtitle,
             'student' => $student,
             'activeTab' => $activeTab,
             'classes' => $classes,
+            'subjectCards' => $subjectCards,
+            'subjectChart' => $subjectChart,
             'assignments' => $assignments,
             'grades' => $grades,
             'attendance' => $attendance,
+            'todayAttendance' => $todayAttendance,
             'checkedInTodayClassIds' => $checkedInTodayClassIds,
+            'pendingCheckInClasses' => $pendingCheckInClasses,
             'reflections' => $reflections,
             'reports' => $reports,
             'priorityTasks' => $smartSchedule['priority'],
@@ -129,7 +252,8 @@ class StudentController extends Controller
                 'avg_score' => $risk['avg_score'],
                 'attendance_rate' => $risk['attendance_rate'],
                 'completed_tasks' => $completedTasks,
-                'total_tasks' => count($assignments),
+                'total_tasks' => $totalTasks,
+                'task_percent' => $taskPercent,
             ],
             'gradeChart' => $gradeChart,
             'attChart' => $attSeries,
@@ -253,6 +377,7 @@ class StudentController extends Controller
             'title' => ['required', 'string', 'min:3', 'max:120'],
             'time_slot' => ['required', 'string', 'max:60'],
             'category' => ['required', 'string', 'max:40'],
+            'subject' => ['nullable', 'string', 'max:60'],
         ]);
 
         $data = $store->read();
@@ -264,6 +389,7 @@ class StudentController extends Controller
             'title' => trim($validated['title']),
             'time_slot' => trim($validated['time_slot']),
             'category' => trim($validated['category']),
+            'subject' => trim($validated['subject'] ?? 'Umum'),
             'completed' => false,
         ];
 
@@ -294,7 +420,7 @@ class StudentController extends Controller
     {
         $validated = $request->validate([
             'class_id' => ['required', 'string'],
-            'mood' => ['required', 'in:Semangat,Fokus,Lelah,Butuh Bantuan'],
+            'mood' => ['required', 'in:Semangat,Biasa Saja,Fokus,Lelah,Butuh Bantuan'],
             'understanding' => ['required', 'integer', 'min:1', 'max:5'],
             'note' => ['required', 'string', 'min:5', 'max:300'],
         ]);

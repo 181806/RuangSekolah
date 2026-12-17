@@ -1,22 +1,59 @@
 @extends('layouts.app')
 
 @section('title', 'Student Hub — RuangSekolah ' . ($school['name'] ?? 'SMK 1'))
-@section('meta_description', 'Student Hub RuangSekolah: Smart Attendance, Smart Scheduler, progres tugas, nilai, dan Reflection Check-in.')
+@section('meta_description', 'Student Hub RuangSekolah: Smart Attendance, Smart Scheduler, pelacak progres tugas, statistik nilai, dan Reflection Check-in.')
 
 @php
     $tab = in_array($activeTab, ['today', 'tasks', 'feedback'], true) ? $activeTab : 'today';
     $schoolName = $school['name'] ?? 'SMK 1';
-    $kkm = (int) ($school['kkm_default'] ?? $gradeChart['kkm'] ?? 75);
+    $kkm = (int) ($school['kkm_default'] ?? $subjectChart['kkm'] ?? 75);
     $today = \Carbon\Carbon::today();
+    $todayStr = $today->format('Y-m-d');
+    $studentName = $student['name'] ?? 'Siswa';
+    $subtitle = !empty($studentSubtitle) ? $studentSubtitle : 'Student Hub · ' . $schoolName;
 
-    $nameParts = preg_split('/\s+/', trim($student['name'] ?? 'S'));
+    $nameParts = preg_split('/\s+/', trim($studentName));
     $firstInitial = mb_substr($nameParts[0] ?? 'S', 0, 1);
     $secondInitial = isset($nameParts[1]) ? mb_substr($nameParts[1], 0, 1) : mb_substr($nameParts[0] ?? '', 1, 1);
     $initials = strtoupper($firstInitial . $secondInitial);
 
-    $pendingClasses = array_values(array_filter($classes, fn ($c) => !in_array($c['id'], $checkedInTodayClassIds, true)));
+    $subjectPalette = [
+        'Dasar Desain Grafis' => ['bg' => 'bg-[#EAF4FF]/70', 'border' => 'border-blue-200/80', 'badge' => 'bg-blue-100 text-[#1769AA]', 'hex' => '#1769AA'],
+        'Matematika'          => ['bg' => 'bg-indigo-50/70', 'border' => 'border-indigo-200/80', 'badge' => 'bg-indigo-100 text-indigo-700', 'hex' => '#4F46E5'],
+        'Bahasa Indonesia'    => ['bg' => 'bg-emerald-50/70', 'border' => 'border-emerald-200/80', 'badge' => 'bg-emerald-100 text-emerald-700', 'hex' => '#059669'],
+        'Bahasa Inggris'      => ['bg' => 'bg-amber-50/70', 'border' => 'border-amber-200/80', 'badge' => 'bg-amber-100 text-amber-700', 'hex' => '#D97706'],
+        'Informatika'         => ['bg' => 'bg-sky-50/70', 'border' => 'border-sky-200/80', 'badge' => 'bg-sky-100 text-sky-700', 'hex' => '#0284C7'],
+    ];
+    $defaultPal = ['bg' => 'bg-slate-50', 'border' => 'border-slate-200/80', 'badge' => 'bg-slate-100 text-slate-700', 'hex' => '#64748B'];
+    $getPal = fn (?string $subj) => $subjectPalette[$subj ?? ''] ?? $defaultPal;
+
+    $subjectList = array_values(array_unique(array_filter(
+        array_map(fn ($c) => $c['subject'] ?? null, !empty($subjectCards) ? $subjectCards : $classes)
+    )));
+    if (empty($subjectList)) {
+        $subjectList = array_keys($subjectPalette);
+    }
+
     $totalClasses = count($classes);
-    $checkedInCount = max(0, $totalClasses - count($pendingClasses));
+    $checkedInIds = $checkedInTodayClassIds ?? [];
+    $pendingCheckIn = isset($pendingCheckInClasses)
+        ? array_values($pendingCheckInClasses)
+        : array_values(array_filter($classes, fn ($c) => !in_array($c['id'], $checkedInIds, true)));
+
+    $todayAttByClass = [];
+    foreach ($attendance as $attRow) {
+        if (($attRow['date'] ?? '') === $todayStr && !empty($attRow['class_id']) && !isset($todayAttByClass[$attRow['class_id']])) {
+            $todayAttByClass[$attRow['class_id']] = [
+                'status' => $attRow['status'] ?? 'Hadir',
+                'time' => !empty($attRow['time']) ? str_replace(':', '.', substr((string) $attRow['time'], 0, 5)) : '',
+            ];
+        }
+    }
+
+    $defaultAttClass = $pendingCheckIn[0] ?? ($classes[0] ?? null);
+    $defaultAttClassId = $defaultAttClass['id'] ?? '';
+    $defaultAttRecord = $defaultAttClassId !== '' ? ($todayAttByClass[$defaultAttClassId] ?? null) : null;
+    $allCheckedInToday = $totalClasses > 0 && count($pendingCheckIn) === 0;
 
     $attBadge = fn ($s) => match ($s) {
         'Hadir' => 'rs-badge-success',
@@ -25,23 +62,18 @@
         default => 'rs-badge-neutral',
     };
 
-    $stages = ['Belum Mulai', 'Dikerjakan', 'Selesai'];
-    $gradedCount = count($grades);
-    $tuntasCount = count(array_filter($grades, fn ($g) => (int) $g['score'] >= $kkm));
-    $belowKkmCount = max(0, $gradedCount - $tuntasCount);
-    $hasAttChart = !empty($attChart['labels'] ?? []);
-
     $totalTasks = (int) ($metrics['total_tasks'] ?? 0);
     $completedTasks = (int) ($metrics['completed_tasks'] ?? 0);
-    $taskPct = $totalTasks > 0 ? max(0, min(100, (int) round(($completedTasks / $totalTasks) * 100))) : 0;
+    $taskPct = isset($metrics['task_percent'])
+        ? max(0, min(100, (int) round((float) $metrics['task_percent'])))
+        : ($totalTasks > 0 ? max(0, min(100, (int) round(($completedTasks / $totalTasks) * 100))) : 0);
     $attPct = max(0, min(100, (int) round((float) ($metrics['attendance_rate'] ?? 0))));
     $avgScore = $metrics['avg_score'] ?? 0;
     $avgPass = (float) $avgScore >= $kkm;
 
-    $ringRadius = 40;
-    $ringCirc = round(2 * M_PI * $ringRadius, 2);
+    $ringRadius = 36;
+    $ringCirc = 226.2;
     $taskOffset = round($ringCirc * (1 - $taskPct / 100), 2);
-    $attOffset = round($ringCirc * (1 - $attPct / 100), 2);
 
     $actCompleted = (int) ($activityStats['completed'] ?? 0);
     $actTotal = (int) ($activityStats['total'] ?? 0);
@@ -54,23 +86,33 @@
             break;
         }
     }
-    $suggestedSlots = array_slice($priorityTasks ?? [], 0, 3);
-
-    $tabMeta = [
-        'today' => [
-            'title' => 'Halo, ' . ($student['name'] ?? 'Siswa'),
-            'desc' => 'Pantau presensi, jadwal belajar, dan aktivitas pribadimu hari ini.',
-        ],
-        'tasks' => [
-            'title' => 'Tugas & Nilai',
-            'desc' => 'Kelola progres tugas, tenggat waktu, dan perkembangan nilaimu.',
-        ],
-        'feedback' => [
-            'title' => 'Masukan & Refleksi',
-            'desc' => 'Baca masukan guru dan catat refleksi belajarmu hari ini.',
-        ],
-    ];
+    $suggestedSlots = array_slice($priorityTasks ?? [], 0, 2);
     $reportsCount = count($reports);
+
+    $tabTitles = [
+        'today' => 'Halo, ' . $studentName,
+        'tasks' => 'Tugas & Nilai',
+        'feedback' => 'Masukan & Refleksi',
+    ];
+
+    $stages = [
+        ['value' => 'Belum Mulai', 'label' => 'Belum'],
+        ['value' => 'Dikerjakan', 'label' => 'Dikerjakan'],
+        ['value' => 'Selesai', 'label' => 'Selesai'],
+    ];
+
+    $statusDotClass = fn (string $st) => match ($st) {
+        'aman' => 'bg-emerald-500',
+        'pantau' => 'bg-amber-500',
+        'risiko' => 'bg-rose-500',
+        default => 'bg-slate-400',
+    };
+    $statusLabel = fn (string $st) => match ($st) {
+        'aman' => 'Tuntas',
+        'pantau' => 'Pantau',
+        'risiko' => 'Perlu Fokus',
+        default => 'Belum dinilai',
+    };
 @endphp
 
 @section('content')
@@ -79,13 +121,13 @@
     <div id="rs-backdrop" class="rs-backdrop hidden lg:hidden" onclick="rsToggleSidebar(true)"></div>
 
     {{-- Left Sidebar --}}
-    <aside id="rs-sidebar" class="rs-sidebar shrink-0" aria-label="Navigasi Student Hub">
+    <aside id="rs-sidebar" class="rs-sidebar w-64 shrink-0" aria-label="Navigasi Student Hub">
         <div class="p-5 border-b border-slate-100">
             <a href="{{ route('landing') }}" class="inline-block">
                 <img src="{{ asset('images/logo-ruangsekolah.png') }}" alt="RuangSekolah" class="h-9 sm:h-10 w-auto object-contain">
             </a>
             <div>
-                <span class="inline-block mt-2 bg-slate-100 text-slate-600 rounded-full px-3 py-1 text-xs font-medium">{{ $schoolName }}</span>
+                <span class="inline-block mt-2.5 bg-slate-100 text-slate-600 rounded-full px-3 py-1 text-xs font-medium">{{ $schoolName }}</span>
             </div>
         </div>
 
@@ -93,11 +135,11 @@
             <a href="{{ route('student.dashboard', ['tab' => 'today']) }}"
                id="tab-today"
                role="tab"
-               class="rs-nav-item"
+               class="rs-nav-item !rounded-full"
                data-tab-btn="student"
                data-tab="today"
-               data-tab-title="{{ $tabMeta['today']['title'] }}"
-               data-tab-desc="{{ $tabMeta['today']['desc'] }}"
+               data-tab-title="{{ $tabTitles['today'] }}"
+               data-tab-desc="{{ $subtitle }}"
                aria-selected="{{ $tab === 'today' ? 'true' : 'false' }}"
                onclick="rsSwitchTab('student','today',event)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -110,11 +152,11 @@
             <a href="{{ route('student.dashboard', ['tab' => 'tasks']) }}"
                id="tab-tasks"
                role="tab"
-               class="rs-nav-item"
+               class="rs-nav-item !rounded-full"
                data-tab-btn="student"
                data-tab="tasks"
-               data-tab-title="{{ $tabMeta['tasks']['title'] }}"
-               data-tab-desc="{{ $tabMeta['tasks']['desc'] }}"
+               data-tab-title="{{ $tabTitles['tasks'] }}"
+               data-tab-desc="{{ $subtitle }}"
                aria-selected="{{ $tab === 'tasks' ? 'true' : 'false' }}"
                onclick="rsSwitchTab('student','tasks',event)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -127,11 +169,11 @@
             <a href="{{ route('student.dashboard', ['tab' => 'feedback']) }}"
                id="tab-feedback"
                role="tab"
-               class="rs-nav-item"
+               class="rs-nav-item !rounded-full"
                data-tab-btn="student"
                data-tab="feedback"
-               data-tab-title="{{ $tabMeta['feedback']['title'] }}"
-               data-tab-desc="{{ $tabMeta['feedback']['desc'] }}"
+               data-tab-title="{{ $tabTitles['feedback'] }}"
+               data-tab-desc="{{ $subtitle }}"
                aria-selected="{{ $tab === 'feedback' ? 'true' : 'false' }}"
                onclick="rsSwitchTab('student','feedback',event)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -146,31 +188,29 @@
 
         {{-- Sidebar Footer --}}
         <div class="p-4 border-t border-slate-100 space-y-3">
-            {{-- Parent Link Code --}}
-            <div class="rounded-xl bg-[#F7FAFC] border border-slate-200/80 p-3">
+            <div class="rounded-2xl bg-[#F7FAFC] border border-slate-200/80 p-3.5">
                 <div class="rs-label">Kode Tautan Orang Tua</div>
                 <div class="mt-1.5 flex items-center justify-between gap-2">
                     <code class="num font-mono text-sm text-slate-900 tracking-wide truncate">{{ $student['parent_link_code'] ?? '-' }}</code>
                     @if (!empty($student['parent_link_code']))
                         <button type="button"
                                 onclick="copyText('{{ $student['parent_link_code'] }}', this)"
-                                class="rs-btn rs-btn-outline rs-btn-sm shrink-0">Salin</button>
+                                class="rs-btn rs-btn-outline rs-btn-sm !rounded-full shrink-0">Salin</button>
                     @endif
                 </div>
             </div>
 
-            {{-- Student Identity + Logout --}}
-            <div class="flex items-center justify-between gap-2 pt-1">
+            <div class="flex items-center justify-between gap-2 pt-0.5">
                 <div class="flex items-center gap-2.5 min-w-0">
                     <span class="rs-avatar" aria-hidden="true">{{ $initials }}</span>
                     <div class="min-w-0">
-                        <div class="text-sm font-semibold text-slate-900 truncate">{{ $student['name'] }}</div>
+                        <div class="text-sm font-semibold text-slate-900 truncate">{{ $studentName }}</div>
                         <div class="text-xs text-slate-500">Student Hub</div>
                     </div>
                 </div>
                 <form action="{{ route('auth.logout') }}" method="POST" class="shrink-0">
                     @csrf
-                    <button type="submit" id="btn-logout" class="rs-btn rs-btn-ghost rs-btn-sm text-slate-600 hover:text-[#E11D48]">Keluar</button>
+                    <button type="submit" id="btn-logout" class="rs-btn rs-btn-ghost rs-btn-sm !rounded-full text-slate-600 hover:text-[#E11D48]">Keluar</button>
                 </form>
             </div>
         </div>
@@ -185,620 +225,851 @@
                     <button type="button"
                             onclick="rsToggleSidebar()"
                             aria-label="Buka menu navigasi"
-                            class="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shrink-0">
+                            class="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-full border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shrink-0">
                         <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                             <path d="M4 7h16M4 12h16M4 17h16"/>
                         </svg>
                     </button>
                     <div class="min-w-0">
-                        <h1 id="rs-topbar-title" class="rs-page-title truncate">{{ $tabMeta[$tab]['title'] }}</h1>
-                        <p id="rs-topbar-desc" class="rs-card-desc truncate">{{ $tabMeta[$tab]['desc'] }}</p>
+                        <h1 id="rs-topbar-title" class="rs-page-title truncate">{{ $tabTitles[$tab] }}</h1>
+                        <p id="rs-topbar-desc" class="rs-card-desc truncate">{{ $subtitle }}</p>
                     </div>
                 </div>
 
                 <div class="flex items-center gap-2 sm:gap-3 shrink-0">
-                    <button type="button" id="btn-open-join" onclick="openModal('modal-join-class')" class="rs-btn rs-btn-primary rs-btn-sm">
-                        <span>+ Gabung Kelas</span>
+                    <button type="button" id="btn-open-join" onclick="openModal('modal-join-class')" class="rs-btn rs-btn-outline rs-btn-sm !rounded-full">
+                        + Gabung Kelas
                     </button>
-                    <span class="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-200/90 px-3 py-1.5 text-xs font-medium text-slate-600 num">
+                    <span class="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-200/90 px-3.5 py-1.5 text-xs font-medium text-slate-600 num">
                         <svg class="w-3.5 h-3.5 text-[#1769AA]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <rect x="3" y="4" width="18" height="18" rx="2"/>
                             <path d="M16 2v4M8 2v4M3 10h18"/>
                         </svg>
                         {{ $todayLabel }}
                     </span>
-                    <span class="rs-avatar" title="{{ $student['name'] }}">{{ $initials }}</span>
+                    <span class="rs-avatar" title="{{ $studentName }}">{{ $initials }}</span>
                 </div>
             </div>
         </header>
 
         {{-- Content --}}
-        <main class="flex-1 w-full max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
-            {{-- ============ TAB: HARI INI ============ --}}
+        <main id="student-main-content" class="flex-1 w-full max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
+            {{-- ============ TAB 1: HARI INI ============ --}}
             <section data-tab-panel="student" data-tab="today" class="{{ $tab === 'today' ? '' : 'hidden' }} space-y-5">
-                {{-- Top Row: Smart Attendance + Progress Belajar --}}
-                <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                    {{-- Smart Attendance --}}
-                    <div class="lg:col-span-7 rs-card flex flex-col gap-5">
-                        <div class="flex items-start justify-between gap-3">
-                            <div class="min-w-0">
-                                <h2 class="rs-card-title">Smart Attendance</h2>
-                                <p class="rs-card-desc">Presensi cepat 1 klik untuk kelasmu hari ini.</p>
-                            </div>
-                            <span class="rs-badge num {{ $totalClasses === 0 ? 'rs-badge-neutral' : (count($pendingClasses) > 0 ? 'rs-badge-warning' : 'rs-badge-success') }}">
-                                {{ $checkedInCount }}/{{ $totalClasses }} tercatat
-                            </span>
-                        </div>
-
-                        <div class="space-y-2.5">
-                            @forelse ($pendingClasses as $cls)
-                                <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200/80 bg-[#F7FAFC]">
-                                    <div class="flex items-center gap-3 min-w-0">
-                                        <span class="w-9 h-9 rounded-xl bg-[#EAF4FF] text-[#1769AA] flex items-center justify-center shrink-0" aria-hidden="true">
-                                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
-                                                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
-                                            </svg>
-                                        </span>
-                                        <div class="min-w-0">
-                                            <div class="text-sm font-semibold text-slate-900 truncate">{{ $cls['name'] }}</div>
-                                            @if (!empty($cls['subject']))
-                                                <div class="text-xs text-slate-500 truncate">{{ $cls['subject'] }}</div>
-                                            @endif
-                                        </div>
-                                    </div>
-                                    <div class="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
-                                        <form action="{{ route('student.attendance.checkin') }}" method="POST">
-                                            @csrf
-                                            <input type="hidden" name="class_id" value="{{ $cls['id'] }}">
-                                            <input type="hidden" name="status" value="Hadir">
-                                            <button type="submit" class="rs-btn rs-btn-success rs-btn-sm">Hadir</button>
-                                        </form>
-                                        <form action="{{ route('student.attendance.checkin') }}" method="POST">
-                                            @csrf
-                                            <input type="hidden" name="class_id" value="{{ $cls['id'] }}">
-                                            <input type="hidden" name="status" value="Izin">
-                                            <input type="hidden" name="note" value="Izin berhalangan hadir.">
-                                            <button type="submit" class="rs-btn rs-btn-warning rs-btn-sm">Izin</button>
-                                        </form>
-                                    </div>
-                                </div>
-                            @empty
-                                @if ($totalClasses === 0)
-                                    <div class="p-4 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
-                                        <p class="text-sm text-slate-600">Kamu belum tergabung di kelas mana pun.</p>
-                                        <button type="button" onclick="openModal('modal-join-class')" class="rs-btn rs-btn-primary rs-btn-sm">+ Gabung Kelas</button>
-                                    </div>
-                                @else
-                                    <div class="p-4 rounded-xl bg-emerald-50/90 border border-[#8DD6B0] flex items-center gap-3 text-sm font-medium text-[#047857]">
-                                        <span class="w-6 h-6 rounded-full bg-[#8DD6B0]/40 flex items-center justify-center shrink-0 font-bold" aria-hidden="true">&#10003;</span>
-                                        <span>Mantap! Semua kelas hari ini sudah tercatat.</span>
-                                    </div>
-                                @endif
-                            @endforelse
-                        </div>
-
-                        <div class="pt-4 border-t border-slate-100 mt-auto">
-                            <div class="rs-label mb-2">Riwayat Presensi Terbaru</div>
-                            @if (count($attendance) > 0)
-                                <div class="divide-y divide-slate-100">
-                                    @foreach (array_slice($attendance, 0, 4) as $att)
-                                        <div class="py-2.5 first:pt-1 last:pb-0 flex items-center justify-between gap-3 text-sm">
-                                            <div class="min-w-0">
-                                                <span class="font-medium text-slate-800 truncate block sm:inline">{{ $att['class_name'] }}</span>
-                                                <span class="num text-xs text-slate-400 sm:ml-2">{{ $att['date'] }}{{ !empty($att['time']) ? ' · ' . $att['time'] : '' }}</span>
-                                            </div>
-                                            <span class="rs-badge {{ $attBadge($att['status']) }} shrink-0">{{ $att['status'] }}</span>
-                                        </div>
-                                    @endforeach
-                                </div>
-                            @else
-                                <p class="text-sm text-slate-400">Belum ada riwayat presensi.</p>
-                            @endif
-                        </div>
-                    </div>
-
-                    {{-- Progress Belajar --}}
-                    <div class="lg:col-span-5 rs-card flex flex-col justify-between gap-5">
-                        <div>
-                            <h2 class="rs-card-title">Progress Belajar</h2>
-                            <p class="rs-card-desc">Ringkasan capaian tugas dan kehadiranmu.</p>
-                        </div>
-
-                        <div class="grid grid-cols-2 gap-4 py-1">
-                            {{-- Ring 1: Tugas Selesai --}}
-                            <div class="flex flex-col items-center text-center p-3 rounded-2xl bg-[#F7FAFC] border border-slate-100">
-                                <div class="relative w-24 h-24">
-                                    <svg class="w-24 h-24 -rotate-90" viewBox="0 0 96 96" aria-hidden="true">
-                                        <circle cx="48" cy="48" r="{{ $ringRadius }}" fill="none" stroke="#E2E8F0" stroke-width="8"/>
-                                        <circle cx="48" cy="48" r="{{ $ringRadius }}" fill="none" stroke="#8DD6B0" stroke-width="8" stroke-linecap="round"
-                                                stroke-dasharray="{{ $ringCirc }}" stroke-dashoffset="{{ $taskOffset }}"/>
-                                    </svg>
-                                    <div class="absolute inset-0 flex flex-col items-center justify-center">
-                                        <span class="num text-xl font-bold text-slate-900">{{ $taskPct }}%</span>
-                                    </div>
-                                </div>
-                                <div class="mt-2.5 text-sm font-semibold text-slate-900">Tugas Selesai</div>
-                                <div class="num text-xs text-slate-500">{{ $completedTasks }}/{{ $totalTasks }} tugas</div>
-                            </div>
-
-                            {{-- Ring 2: Kehadiran --}}
-                            <div class="flex flex-col items-center text-center p-3 rounded-2xl bg-[#F7FAFC] border border-slate-100">
-                                <div class="relative w-24 h-24">
-                                    <svg class="w-24 h-24 -rotate-90" viewBox="0 0 96 96" aria-hidden="true">
-                                        <circle cx="48" cy="48" r="{{ $ringRadius }}" fill="none" stroke="#E2E8F0" stroke-width="8"/>
-                                        <circle cx="48" cy="48" r="{{ $ringRadius }}" fill="none" stroke="#8DD6B0" stroke-width="8" stroke-linecap="round"
-                                                stroke-dasharray="{{ $ringCirc }}" stroke-dashoffset="{{ $attOffset }}"/>
-                                    </svg>
-                                    <div class="absolute inset-0 flex flex-col items-center justify-center">
-                                        <span class="num text-xl font-bold text-slate-900">{{ $attPct }}%</span>
-                                    </div>
-                                </div>
-                                <div class="mt-2.5 text-sm font-semibold text-slate-900">Kehadiran</div>
-                                <div class="num text-xs text-slate-500">{{ $totalClasses }} kelas aktif</div>
-                            </div>
-                        </div>
-
-                        <div class="pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
-                            <div>
-                                <div class="rs-label">Rata-rata Nilai</div>
-                                <div class="flex items-baseline gap-1.5 mt-0.5">
-                                    <span class="rs-stat-value num text-2xl {{ $avgPass ? 'text-[#1769AA]' : 'text-[#E11D48]' }}">{{ $avgScore }}</span>
-                                    <span class="num text-xs text-slate-400">/ KKM {{ $kkm }}</span>
-                                </div>
-                            </div>
-                            <span class="rs-badge {{ $avgPass ? 'rs-badge-success' : 'rs-badge-danger' }}">
-                                {{ $avgPass ? 'Di atas KKM ' . $kkm : 'Di bawah KKM ' . $kkm }}
-                            </span>
-                        </div>
-                    </div>
-                </div>
-
-                {{-- Main Row: Smart Scheduler Timeline + Aktivitas Pribadi & Rekomendasi --}}
-                <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                    {{-- Smart Scheduler Timeline --}}
-                    <div class="lg:col-span-7 rs-card space-y-5">
-                        <div class="flex flex-wrap items-center justify-between gap-3">
-                            <div class="min-w-0">
-                                <h2 class="rs-card-title">Smart Scheduler</h2>
-                                <p class="rs-card-desc">Susunan waktu belajar dan saran prioritas harianmu.</p>
-                            </div>
-                            <button type="button" onclick="focusAddActivity()" class="rs-btn rs-btn-outline rs-btn-sm">
-                                + Tambah Aktivitas
+                {{-- Row 1: 3 Soft-Colored Summary Cards --}}
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+                    {{-- 1. Smart Attendance --}}
+                    <div class="rounded-3xl bg-[#EAF4FF]/65 border border-blue-200/80 rs-shadow-soft p-5 sm:p-6 flex flex-col justify-between gap-4">
+                        <div class="flex items-center justify-between gap-2">
+                            <h2 class="rs-card-title text-slate-900">Smart Attendance</h2>
+                            <button type="button" onclick="openModal('modal-att-history')" class="text-xs font-semibold text-[#1769AA] hover:underline shrink-0">
+                                Riwayat
                             </button>
                         </div>
 
-                        @if (count($activities) > 0 || count($suggestedSlots) > 0)
-                            <div class="border-l-2 border-slate-200 pl-5 ml-2 space-y-4">
+                        @if ($totalClasses > 0)
+                            <div class="space-y-3">
+                                <div>
+                                    <label for="att-class-select" class="sr-only">Pilih mata pelajaran untuk presensi</label>
+                                    <select id="att-class-select" onchange="syncAttendanceClass(this.value)" class="rs-input !rounded-2xl bg-white/95 border-blue-200/80 text-sm font-medium text-slate-800">
+                                        @foreach ($classes as $cls)
+                                            @php $isChecked = in_array($cls['id'], $checkedInIds, true); @endphp
+                                            <option value="{{ $cls['id'] }}" {{ $cls['id'] === $defaultAttClassId ? 'selected' : '' }}>
+                                                {{ $cls['subject'] ?? $cls['name'] }} ({{ $cls['name'] }}){{ $isChecked ? ' (Sudah)' : '' }}
+                                            </option>
+                                        @endforeach
+                                    </select>
+                                </div>
+
+                                <div id="att-status-wrap" class="flex items-center gap-2 flex-wrap">
+                                    @if ($defaultAttRecord)
+                                        @php $isPres = ($defaultAttRecord['status'] ?? 'Hadir') === 'Hadir'; @endphp
+                                        <span class="rs-badge {{ $isPres ? 'rs-badge-success' : 'rs-badge-warning' }}">
+                                            {{ $isPres ? 'Sudah Hadir' : $defaultAttRecord['status'] }}
+                                        </span>
+                                        @if (!empty($defaultAttRecord['time']))
+                                            <span class="num text-xs text-slate-600">Pukul {{ $defaultAttRecord['time'] }}</span>
+                                        @endif
+                                    @else
+                                        <span class="rs-badge rs-badge-warning">Belum Absen Hari Ini</span>
+                                        <span class="num text-xs text-slate-600">{{ count($checkedInIds) }}/{{ $totalClasses }} mapel tercatat</span>
+                                    @endif
+                                </div>
+                            </div>
+
+                            <div class="space-y-2 pt-0.5">
+                                <div id="att-action-row" class="flex items-center gap-2 {{ $defaultAttRecord ? 'hidden' : '' }}">
+                                    <form action="{{ route('student.attendance.checkin') }}" method="POST" class="flex-1">
+                                        @csrf
+                                        <input type="hidden" name="class_id" id="att-class-hadir" value="{{ $defaultAttClassId }}">
+                                        <input type="hidden" name="status" value="Hadir">
+                                        <button type="submit" class="rs-btn !rounded-full w-full justify-center bg-[#1769AA] hover:bg-[#12558C] text-white shadow-sm">
+                                            Check-in Sekarang
+                                        </button>
+                                    </form>
+                                    <form action="{{ route('student.attendance.checkin') }}" method="POST" class="shrink-0">
+                                        @csrf
+                                        <input type="hidden" name="class_id" id="att-class-izin" value="{{ $defaultAttClassId }}">
+                                        <input type="hidden" name="status" value="Izin">
+                                        <input type="hidden" name="note" value="Izin berhalangan hadir.">
+                                        <button type="submit" class="rs-btn !rounded-full bg-white/85 hover:bg-white border border-blue-200/80 text-slate-700 text-xs sm:text-sm px-3.5">
+                                            Izin
+                                        </button>
+                                    </form>
+                                </div>
+                                <div id="att-done-note" class="{{ $defaultAttRecord ? 'flex' : 'hidden' }} items-center justify-between gap-2 rounded-2xl bg-white/75 border border-emerald-200/80 px-3.5 py-2 text-xs text-emerald-800 font-medium">
+                                    <span id="att-done-text">
+                                        {{ $allCheckedInToday ? 'Semua mata pelajaran hari ini sudah tercatat.' : 'Presensi mata pelajaran ini sudah tercatat.' }}
+                                    </span>
+                                    <span class="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 inline-flex items-center justify-center shrink-0 font-bold" aria-hidden="true">&#10003;</span>
+                                </div>
+                            </div>
+                        @else
+                            <div class="py-2 space-y-1.5">
+                                <p class="text-sm font-medium text-slate-700">Belum ada kelas aktif.</p>
+                                <p class="text-xs text-slate-500">Gabung ke kelasmu dulu untuk mulai presensi harian.</p>
+                            </div>
+                            <div>
+                                <button type="button" onclick="openModal('modal-join-class')" class="rs-btn rs-btn-primary rs-btn-sm !rounded-full">
+                                    + Gabung Kelas
+                                </button>
+                            </div>
+                        @endif
+                    </div>
+
+                    {{-- 2. Progress Belajar --}}
+                    <div class="rounded-3xl bg-emerald-50/60 border border-emerald-200/80 rs-shadow-soft p-5 sm:p-6 flex flex-col justify-between gap-4">
+                        <div class="flex items-center justify-between gap-2">
+                            <h2 class="rs-card-title text-slate-900">Progress Belajar</h2>
+                            <span class="rs-badge {{ $avgPass ? 'rs-badge-success' : 'rs-badge-warning' }} num">
+                                Rata-rata {{ $avgScore }}
+                            </span>
+                        </div>
+
+                        <div class="flex items-center gap-5 py-1">
+                            <div class="relative w-[88px] h-[88px] shrink-0">
+                                <svg class="w-[88px] h-[88px] -rotate-90" viewBox="0 0 88 88" aria-hidden="true">
+                                    <defs>
+                                        <linearGradient id="rs-progress-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                                            <stop offset="0%" stop-color="#8DD6B0"/>
+                                            <stop offset="100%" stop-color="#1769AA"/>
+                                        </linearGradient>
+                                    </defs>
+                                    <circle cx="44" cy="44" r="{{ $ringRadius }}" fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="8"/>
+                                    <circle cx="44" cy="44" r="{{ $ringRadius }}" fill="none" stroke="url(#rs-progress-grad)" stroke-width="8" stroke-linecap="round"
+                                            stroke-dasharray="{{ $ringCirc }}" stroke-dashoffset="{{ $taskOffset }}"/>
+                                </svg>
+                                <div class="absolute inset-0 flex items-center justify-center">
+                                    <span class="num text-xl font-bold text-slate-900">{{ $taskPct }}%</span>
+                                </div>
+                            </div>
+
+                            <div class="flex flex-col gap-2 min-w-0">
+                                <span class="inline-flex items-center gap-1.5 rounded-full bg-white/90 border border-blue-200/70 text-[#1769AA] px-3 py-1.5 text-xs font-semibold num w-fit">
+                                    <span class="w-1.5 h-1.5 rounded-full bg-[#1769AA]" aria-hidden="true"></span>
+                                    {{ $completedTasks }}/{{ $totalTasks }} Tugas Selesai
+                                </span>
+                                <span class="inline-flex items-center gap-1.5 rounded-full bg-white/90 border border-emerald-200/80 text-[#047857] px-3 py-1.5 text-xs font-semibold num w-fit">
+                                    <span class="w-1.5 h-1.5 rounded-full bg-[#059669]" aria-hidden="true"></span>
+                                    {{ $attPct }}% Hadir
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="text-xs text-slate-600">
+                            Capaian gabungan di <span class="num font-semibold text-slate-800">{{ $totalClasses }}</span> mata pelajaran aktif.
+                        </div>
+                    </div>
+
+                    {{-- 3. Rekomendasi Belajar --}}
+                    <div class="rounded-3xl bg-amber-50/75 border border-[#F7C95C] rs-shadow-soft p-5 sm:p-6 flex flex-col justify-between gap-4">
+                        <div class="flex items-center justify-between gap-2">
+                            <div class="flex items-center gap-1.5 min-w-0">
+                                <svg class="w-4 h-4 text-[#92400E] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 16.8l-6.2 4.5 2.4-7.4L2 9.4h7.6z"/>
+                                </svg>
+                                <h2 class="rs-card-title text-slate-900 truncate">Rekomendasi Belajar</h2>
+                            </div>
+                            @if (!empty($recommendedTask['priority']))
+                                <span class="rs-badge {{ $recommendedTask['priority'] === 'Tinggi' ? 'rs-badge-danger' : 'rs-badge-warning' }} shrink-0">
+                                    {{ $recommendedTask['priority'] }}
+                                </span>
+                            @endif
+                        </div>
+
+                        @if ($recommendedTask)
+                            @php
+                                $recSubject = $recommendedTask['subject'] ?? '';
+                                $recPal = $getPal($recSubject);
+                            @endphp
+                            <div class="space-y-1.5">
+                                @if ($recSubject !== '')
+                                    <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold {{ $recPal['badge'] }}">
+                                        {{ $recSubject }}
+                                    </span>
+                                @endif
+                                <h3 class="text-base font-bold text-slate-900 leading-snug line-clamp-1" title="{{ $recommendedTask['title'] }}">
+                                    {{ $recommendedTask['title'] }}
+                                </h3>
+                                @if (!empty($recommendedTask['reason']))
+                                    <p class="text-sm text-slate-700 line-clamp-2" title="{{ $recommendedTask['reason'] }}">
+                                        {{ $recommendedTask['reason'] }}
+                                    </p>
+                                @endif
+                            </div>
+
+                            <div class="flex items-center justify-between gap-2 pt-1">
+                                <span class="num text-xs font-semibold text-[#92400E] truncate">
+                                    {{ $recommendedTask['slot'] ?? 'Hari ini' }}
+                                </span>
+                                <button type="button"
+                                        data-title="{{ $recommendedTask['title'] }}"
+                                        data-slot="{{ $recommendedTask['slot'] ?? '' }}"
+                                        data-subject="{{ $recSubject }}"
+                                        onclick="openScheduleModal(this.dataset.title, this.dataset.slot, 'Belajar Mandiri', this.dataset.subject)"
+                                        class="inline-flex items-center justify-center rounded-full bg-[#1769AA] hover:bg-[#12558C] text-white px-4 py-1.5 text-xs font-semibold transition shrink-0 shadow-sm">
+                                    Jadwalkan
+                                </button>
+                            </div>
+                        @else
+                            <div class="py-2 space-y-1">
+                                <p class="text-sm font-medium text-slate-800">Belum ada rekomendasi khusus.</p>
+                                <p class="text-xs text-slate-600">Semua prioritas belajarmu sudah rapi untuk hari ini.</p>
+                            </div>
+                            <div>
+                                <button type="button"
+                                        onclick="openScheduleModal('', '', 'Belajar Mandiri', '')"
+                                        class="inline-flex items-center justify-center rounded-full bg-white/90 hover:bg-white border border-[#F7C95C] text-[#92400E] px-4 py-1.5 text-xs font-semibold transition">
+                                    + Atur Sendiri
+                                </button>
+                            </div>
+                        @endif
+                    </div>
+                </div>
+
+                {{-- Row 2: Strip 5 Mata Pelajaran Saya --}}
+                @if (!empty($subjectCards))
+                    <div class="space-y-2.5">
+                        <div class="flex items-center justify-between gap-2 px-0.5">
+                            <h2 class="rs-card-title text-slate-900">Mata Pelajaran Saya</h2>
+                            <span class="text-xs text-slate-500">Klik kartu untuk melihat tugas terkait</span>
+                        </div>
+                        <div class="flex lg:grid lg:grid-cols-5 gap-3.5 overflow-x-auto rs-no-scrollbar pb-1">
+                            @foreach ($subjectCards as $sc)
+                                @php
+                                    $scSubj = $sc['subject'] ?? 'Umum';
+                                    $pal = $getPal($scSubj);
+                                    $scStatus = $sc['status'] ?? 'netral';
+                                    $scPending = (int) ($sc['pending_tasks'] ?? 0);
+                                @endphp
+                                <button type="button"
+                                        data-jump-subject="{{ $scSubj }}"
+                                        onclick="jumpToSubjectTasks(this.dataset.jumpSubject)"
+                                        style="border-top: 3px solid {{ $pal['hex'] }}"
+                                        class="group text-left rounded-2xl min-w-[200px] lg:min-w-0 {{ $pal['bg'] }} border {{ $pal['border'] }} rs-shadow-soft p-4 flex flex-col justify-between gap-3 transition hover:-translate-y-0.5 hover:shadow-md cursor-pointer">
+                                    <div class="space-y-0.5 min-w-0">
+                                        <div class="text-sm font-bold text-slate-900 leading-snug line-clamp-1 group-hover:text-[#1769AA] transition" title="{{ $scSubj }}">
+                                            {{ $scSubj }}
+                                        </div>
+                                        <div class="text-xs text-slate-600 truncate" title="{{ $sc['teacher_name'] ?? '' }}">
+                                            {{ $sc['teacher_short'] ?? 'Guru' }}
+                                        </div>
+                                    </div>
+
+                                    <div class="flex items-end justify-between gap-2 pt-1">
+                                        <div>
+                                            <div class="text-[11px] text-slate-500 font-medium">Rata-rata</div>
+                                            <div class="num text-2xl font-bold text-slate-900 leading-none mt-0.5">
+                                                {{ $sc['avg_score'] !== null ? $sc['avg_score'] : '—' }}
+                                            </div>
+                                        </div>
+                                        <div class="text-right space-y-1">
+                                            <div class="inline-flex items-center gap-1.5 rounded-full bg-white/85 border border-slate-200/70 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                                                <span class="w-2 h-2 rounded-full {{ $statusDotClass($scStatus) }}" aria-hidden="true"></span>
+                                                {{ $statusLabel($scStatus) }}
+                                            </div>
+                                            <div class="text-[11px] text-slate-600 num">
+                                                {{ $scPending }} tugas aktif
+                                            </div>
+                                        </div>
+                                    </div>
+                                </button>
+                            @endforeach
+                        </div>
+                    </div>
+                @endif
+
+                {{-- Row 3: Asymmetric 8/4 Grid --}}
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                    {{-- Left (8/12): Smart Scheduler --}}
+                    <div class="lg:col-span-8 rounded-3xl bg-white border border-slate-200/70 rs-shadow-soft p-5 sm:p-6 space-y-5">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div class="min-w-0">
+                                <h2 class="rs-card-title text-slate-900">Smart Scheduler</h2>
+                                <p class="rs-card-desc">Atur blok waktu belajarmu agar tetap fokus sepanjang hari.</p>
+                            </div>
+                            <button type="button" onclick="openScheduleModal()" class="rs-btn rs-btn-primary rs-btn-sm !rounded-full shrink-0">
+                                + Tambah Blok Belajar
+                            </button>
+                        </div>
+
+                        {{-- Filter Pills --}}
+                        <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter kategori jadwal">
+                            <button type="button" data-sched-filter="all" onclick="filterScheduler('all')"
+                                    class="rs-sched-pill rounded-full px-3.5 py-1 text-xs font-semibold transition bg-[#EAF4FF] text-[#1769AA] border border-[#BFDBFE]">
+                                Semua
+                            </button>
+                            <button type="button" data-sched-filter="akademik" onclick="filterScheduler('akademik')"
+                                    class="rs-sched-pill rounded-full px-3.5 py-1 text-xs font-semibold transition bg-slate-100 text-slate-600 border border-transparent hover:bg-slate-200/70">
+                                Akademik
+                            </button>
+                            <button type="button" data-sched-filter="mandiri" onclick="filterScheduler('mandiri')"
+                                    class="rs-sched-pill rounded-full px-3.5 py-1 text-xs font-semibold transition bg-slate-100 text-slate-600 border border-transparent hover:bg-slate-200/70">
+                                Mandiri
+                            </button>
+                        </div>
+
+                        {{-- Vertical Timeline --}}
+                        @if (count($activities) > 0)
+                            <div id="sched-list" class="space-y-3">
                                 @foreach ($activities as $idx => $act)
                                     @php
                                         $isDone = !empty($act['completed']);
                                         $isNext = !$isDone && $idx === $firstIncompleteIdx;
-                                        $dotClass = $isDone
-                                            ? 'bg-emerald-500 ring-4 ring-emerald-50 border-white'
-                                            : ($isNext
-                                                ? 'bg-[#1769AA] ring-4 ring-[#EAF4FF] border-white'
-                                                : 'bg-slate-300 ring-4 ring-slate-100 border-white');
-                                        $cardClass = $isNext
-                                            ? 'bg-[#EAF4FF]/45 border-[#BFDBFE]'
-                                            : ($isDone
-                                                ? 'bg-slate-50/70 border-slate-200/70'
-                                                : 'bg-white border-slate-200/80');
+                                        $catRaw = (string) ($act['category'] ?? '');
+                                        $isAkademik = preg_match('/belajar|review|akademik|tugas|tinjau/i', $catRaw) === 1;
+                                        $schedCat = $isAkademik ? 'akademik' : 'mandiri';
+                                        $actSubject = trim((string) ($act['subject'] ?? ''));
+                                        $actPal = $getPal($actSubject);
+                                        $leftAccentHex = $isDone ? '#10B981' : $actPal['hex'];
+                                        $rowBg = $isDone ? 'bg-slate-50/80' : ($isNext ? 'bg-[#FFFBEB]/40' : 'bg-white');
                                     @endphp
-                                    <div class="relative">
-                                        <span class="absolute -left-[27px] top-4 w-3 h-3 rounded-full border-2 {{ $dotClass }}" aria-hidden="true"></span>
-                                        <div class="p-3.5 rounded-xl border {{ $cardClass }} flex items-start justify-between gap-3">
+                                    <div data-sched-item data-sched-cat="{{ $schedCat }}"
+                                         style="border-left: 4px solid {{ $leftAccentHex }}"
+                                         class="rounded-2xl border border-slate-200/80 {{ $rowBg }} p-3.5 sm:px-4 flex items-center justify-between gap-3 transition">
+                                        <div class="flex items-center gap-3 min-w-0">
+                                            <form action="{{ route('student.scheduler.toggle', $act['id']) }}" method="POST" class="shrink-0">
+                                                @csrf
+                                                <button type="submit"
+                                                        aria-label="{{ $isDone ? 'Tandai belum selesai' : 'Tandai selesai' }}: {{ $act['title'] }}"
+                                                        class="w-6 h-6 rounded-full border-2 flex items-center justify-center text-xs font-bold transition {{ $isDone ? 'bg-[#047857] border-[#047857] text-white' : ($isNext ? 'bg-white border-[#F7C95C] text-transparent hover:bg-[#FFFBEB]' : 'bg-white border-slate-300 text-transparent hover:border-[#1769AA]') }}">
+                                                    &#10003;
+                                                </button>
+                                            </form>
                                             <div class="min-w-0">
-                                                <div class="num text-xs font-semibold {{ $isNext ? 'text-[#1769AA]' : 'text-slate-500' }}">
-                                                    {{ $act['time_slot'] }}
+                                                <div class="flex flex-wrap items-center gap-1.5 text-xs">
+                                                    <span class="num font-semibold {{ $isNext ? 'text-[#92400E]' : 'text-slate-600' }}">{{ $act['time_slot'] }}</span>
+                                                    @if ($actSubject !== '')
+                                                        <span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold {{ $actPal['badge'] }}">
+                                                            {{ $actSubject }}
+                                                        </span>
+                                                    @endif
+                                                    <span class="text-slate-300">&middot;</span>
+                                                    <span class="text-slate-500">{{ $act['category'] }}</span>
                                                 </div>
-                                                <div class="text-sm font-semibold mt-0.5 {{ $isDone ? 'line-through text-slate-400' : 'text-slate-900' }}">
+                                                <div class="text-sm font-semibold mt-1 truncate {{ $isDone ? 'line-through text-slate-400' : 'text-slate-900' }}" title="{{ $act['title'] }}">
                                                     {{ $act['title'] }}
                                                 </div>
-                                                <div class="text-xs text-slate-500 mt-0.5">{{ $act['category'] }}</div>
                                             </div>
+                                        </div>
+
+                                        <div class="shrink-0">
                                             @if ($isDone)
-                                                <span class="rs-badge rs-badge-success shrink-0">Selesai</span>
+                                                <span class="rs-badge rs-badge-success">Selesai</span>
                                             @elseif ($isNext)
-                                                <span class="rs-badge rs-badge-info shrink-0">Berikutnya</span>
+                                                <span class="rs-badge rs-badge-warning">Berikutnya</span>
                                             @else
-                                                <span class="rs-badge rs-badge-neutral shrink-0">Terjadwal</span>
+                                                <span class="rs-badge rs-badge-neutral">Terjadwal</span>
                                             @endif
                                         </div>
                                     </div>
                                 @endforeach
+                            </div>
+                            <p id="sched-empty-filter" class="hidden text-sm text-slate-400 text-center py-4">
+                                Tidak ada blok belajar pada kategori ini.
+                            </p>
+                        @else
+                            <div class="p-6 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-2.5">
+                                <p class="text-sm text-slate-500">Belum ada blok belajar terjadwal hari ini.</p>
+                                <button type="button" onclick="openScheduleModal()" class="rs-btn rs-btn-primary rs-btn-sm !rounded-full">
+                                    + Tambah Blok Pertama
+                                </button>
+                            </div>
+                        @endif
 
-                                @foreach ($suggestedSlots as $pt)
-                                    @php $isHigh = ($pt['priority'] ?? '') === 'Tinggi'; @endphp
-                                    <div class="relative">
-                                        <span class="absolute -left-[27px] top-4 w-3 h-3 rounded-full border-2 border-white {{ $isHigh ? 'bg-[#FDA4AF] ring-4 ring-rose-50' : 'bg-[#F7C95C] ring-4 ring-[#FFFBEB]' }}" aria-hidden="true"></span>
-                                        <div class="p-3.5 rounded-xl border border-dashed {{ $isHigh ? 'border-[#FDA4AF] bg-[#FFF1F2]/40' : 'border-[#F7C95C] bg-[#FFFBEB]/50' }} flex items-start justify-between gap-3">
+                        {{-- Suggested Priority Tasks (up to 2) --}}
+                        @if (count($suggestedSlots) > 0)
+                            <div class="pt-4 border-t border-slate-100 space-y-2.5">
+                                <div class="rs-label">Saran Prioritas</div>
+                                <div class="space-y-2">
+                                    @foreach ($suggestedSlots as $pt)
+                                        @php $ptSubject = $pt['subject'] ?? ''; @endphp
+                                        <div class="rounded-2xl border border-dashed border-[#BFDBFE] bg-[#EAF4FF]/35 px-3.5 py-2.5 flex items-center justify-between gap-3">
                                             <div class="min-w-0">
-                                                <div class="num text-xs font-semibold text-slate-600">
-                                                    Saran slot · {{ $pt['slot'] ?? 'Fleksibel' }}
+                                                <div class="flex items-center gap-2 flex-wrap">
+                                                    <span class="rs-badge rs-badge-info text-[10px]">Saran</span>
+                                                    <span class="num text-xs text-slate-500 truncate">{{ $pt['slot'] ?? 'Fleksibel' }}</span>
                                                 </div>
-                                                <div class="text-sm font-semibold text-slate-900 mt-0.5">{{ $pt['title'] }}</div>
+                                                <div class="text-sm font-semibold text-slate-900 mt-0.5 truncate" title="{{ $pt['title'] }}">{{ $pt['title'] }}</div>
                                                 @if (!empty($pt['reason']))
-                                                    <div class="text-xs text-slate-600 mt-0.5 line-clamp-1" title="{{ $pt['reason'] }}">{{ $pt['reason'] }}</div>
+                                                    <div class="text-xs text-slate-500 truncate" title="{{ $pt['reason'] }}">{{ $pt['reason'] }}</div>
                                                 @endif
                                             </div>
-                                            <div class="flex flex-col items-end gap-1.5 shrink-0">
-                                                <span class="rs-badge {{ $isHigh ? 'rs-badge-danger' : 'rs-badge-warning' }}">
-                                                    {{ $pt['priority'] ?? 'Saran' }}
-                                                </span>
-                                                <button type="button"
-                                                        data-title="{{ $pt['title'] }}"
-                                                        data-slot="{{ $pt['slot'] ?? '' }}"
-                                                        onclick="scheduleTask(this.dataset.title, this.dataset.slot)"
-                                                        class="text-xs font-semibold text-[#1769AA] hover:underline">
-                                                    + Jadwalkan
-                                                </button>
-                                            </div>
+                                            <button type="button"
+                                                    data-title="{{ $pt['title'] }}"
+                                                    data-slot="{{ $pt['slot'] ?? '' }}"
+                                                    data-subject="{{ $ptSubject }}"
+                                                    onclick="openScheduleModal(this.dataset.title, this.dataset.slot, 'Belajar Mandiri', this.dataset.subject)"
+                                                    class="rs-btn rs-btn-outline rs-btn-sm !rounded-full bg-white shrink-0">
+                                                + Tambah
+                                            </button>
                                         </div>
-                                    </div>
-                                @endforeach
-                            </div>
-                        @else
-                            <div class="p-5 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-2">
-                                <p class="text-sm text-slate-500">Belum ada jadwal aktivitas hari ini.</p>
-                                <button type="button" onclick="focusAddActivity()" class="rs-btn rs-btn-primary rs-btn-sm">Buat Jadwal Pertama</button>
+                                    @endforeach
+                                </div>
                             </div>
                         @endif
                     </div>
 
-                    {{-- Right Column: Aktivitas Pribadi + Rekomendasi Belajar --}}
-                    <div class="lg:col-span-5 space-y-5">
-                        {{-- Aktivitas Pribadi --}}
-                        <div class="rs-card space-y-4">
-                            <div class="flex items-center justify-between gap-3">
-                                <h2 class="rs-card-title">Aktivitas Pribadi</h2>
-                                <span class="rs-badge rs-badge-success num">{{ $actCompleted }}/{{ $actTotal }}</span>
-                            </div>
+                    {{-- Right (4/12): Aktivitas Pribadi --}}
+                    <div class="lg:col-span-4 rounded-3xl bg-white border border-slate-200/70 rs-shadow-soft p-5 sm:p-6 space-y-4">
+                        <div class="flex items-center justify-between gap-2">
+                            <h2 class="rs-card-title text-slate-900">Aktivitas Pribadi</h2>
+                            <span class="num text-xs font-semibold text-[#047857]">{{ $actCompleted }}/{{ $actTotal }} selesai</span>
+                        </div>
 
-                            <div class="space-y-1.5">
-                                <div class="rs-progress" role="progressbar" aria-valuenow="{{ $actPct }}" aria-valuemin="0" aria-valuemax="100">
-                                    <div class="rs-progress-bar" style="width: {{ $actPct }}%"></div>
-                                </div>
-                                <div class="flex items-center justify-between text-xs text-slate-500">
-                                    <span>Progres daftar aktivitas</span>
-                                    <span class="num text-[#047857]">{{ $actPct }}%</span>
-                                </div>
-                            </div>
+                        <div class="rs-progress h-2" role="progressbar" aria-valuenow="{{ $actPct }}" aria-valuemin="0" aria-valuemax="100">
+                            <div class="rs-progress-bar bg-[#8DD6B0]" style="width: {{ $actPct }}%; background-color: #8DD6B0;"></div>
+                        </div>
 
+                        @if (count($activities) > 0)
                             <div class="space-y-2">
-                                @forelse ($activities as $act)
+                                @foreach ($activities as $act)
                                     @php $done = !empty($act['completed']); @endphp
                                     <form action="{{ route('student.scheduler.toggle', $act['id']) }}" method="POST">
                                         @csrf
-                                        <button type="submit"
-                                                class="w-full text-left flex items-center gap-3 p-3 rounded-xl border transition {{ $done ? 'bg-emerald-50/50 border-[#8DD6B0]/60' : 'bg-[#F7FAFC] border-slate-200/80 hover:border-[#BFDBFE] hover:bg-white' }}">
-                                            <span class="w-5 h-5 rounded-md flex items-center justify-center shrink-0 text-xs font-bold border {{ $done ? 'bg-[#047857] border-[#047857] text-white' : 'bg-white border-slate-300 text-transparent' }}" aria-hidden="true">&#10003;</span>
+                                        <button type="submit" class="w-full text-left rounded-2xl border border-slate-200/70 px-3 py-2.5 flex items-center gap-3 group transition {{ $done ? 'bg-slate-50/80' : 'bg-white hover:bg-slate-50' }}">
+                                            <span class="w-5 h-5 rounded-full flex items-center justify-center shrink-0 text-[11px] font-bold border transition {{ $done ? 'bg-[#047857] border-[#047857] text-white' : 'bg-white border-slate-300 text-transparent group-hover:border-[#1769AA]' }}" aria-hidden="true">&#10003;</span>
                                             <span class="min-w-0 flex-1">
-                                                <span class="block text-sm font-medium truncate {{ $done ? 'line-through text-slate-400' : 'text-slate-900' }}">{{ $act['title'] }}</span>
-                                                <span class="block text-xs text-slate-500 truncate"><span class="num">{{ $act['time_slot'] }}</span> &middot; {{ $act['category'] }}</span>
+                                                <span class="block text-sm font-medium truncate {{ $done ? 'line-through text-slate-400' : 'text-slate-800 group-hover:text-slate-950' }}">{{ $act['title'] }}</span>
+                                                <span class="block num text-[11px] text-slate-400 truncate">{{ $act['time_slot'] }}</span>
                                             </span>
                                         </button>
                                     </form>
-                                @empty
-                                    <p class="text-sm text-slate-400 py-1">Tambahkan aktivitas atau jadwal belajarmu di bawah ini.</p>
-                                @endforelse
+                                @endforeach
                             </div>
-
-                            <form id="form-add-activity" action="{{ route('student.scheduler.activity') }}" method="POST" class="pt-3 border-t border-slate-100 space-y-2.5 rounded-xl transition">
-                                @csrf
-                                <div class="rs-label">Tambah Aktivitas Baru</div>
-                                <input type="text" id="act-title" name="title" required placeholder="Contoh: Latihan soal Matematika" class="rs-input">
-                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                    <input type="text" id="act-slot" name="time_slot" required placeholder="Waktu (cth: 16:00)" class="rs-input">
-                                    <input type="text" id="act-category" name="category" value="Aktivitas Pribadi" required placeholder="Kategori" class="rs-input">
-                                </div>
-                                <button type="submit" class="rs-btn rs-btn-primary rs-btn-sm w-full">+ Simpan Aktivitas</button>
-                            </form>
-                        </div>
-
-                        {{-- Rekomendasi Belajar --}}
-                        @if ($recommendedTask)
-                            <div class="rs-card-blue space-y-3">
-                                <div class="flex items-center justify-between gap-2">
-                                    <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1769AA]">
-                                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                            <path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 16.8l-6.2 4.5 2.4-7.4L2 9.4h7.6z"/>
-                                        </svg>
-                                        Rekomendasi Belajar
-                                    </span>
-                                    @if (!empty($recommendedTask['priority']))
-                                        <span class="rs-badge {{ $recommendedTask['priority'] === 'Tinggi' ? 'rs-badge-danger' : 'rs-badge-warning' }}">
-                                            {{ $recommendedTask['priority'] }}
-                                        </span>
-                                    @endif
-                                </div>
-                                <div>
-                                    <h3 class="text-base font-bold text-slate-900">{{ $recommendedTask['title'] }}</h3>
-                                    @if (!empty($recommendedTask['reason']))
-                                        <p class="text-sm text-slate-600 mt-1 line-clamp-1" title="{{ $recommendedTask['reason'] }}">{{ $recommendedTask['reason'] }}</p>
-                                    @endif
-                                </div>
-                                <div class="flex items-center justify-between gap-3 pt-1">
-                                    <span class="num text-xs font-semibold text-[#1769AA]">{{ $recommendedTask['slot'] ?? 'Hari ini' }}</span>
-                                    <button type="button"
-                                            data-title="{{ $recommendedTask['title'] }}"
-                                            data-slot="{{ $recommendedTask['slot'] ?? '' }}"
-                                            onclick="scheduleTask(this.dataset.title, this.dataset.slot)"
-                                            class="rs-btn rs-btn-primary rs-btn-sm">
-                                        Jadwalkan
-                                    </button>
-                                </div>
-                            </div>
+                        @else
+                            <p class="text-sm text-slate-400 py-2">Belum ada aktivitas. Tambah cepat di bawah ini.</p>
                         @endif
+
+                        {{-- Quick-Add Form --}}
+                        <form action="{{ route('student.scheduler.activity') }}" method="POST" class="pt-3 border-t border-slate-100 flex items-center gap-2">
+                            @csrf
+                            <input type="text" name="title" required placeholder="Tambah aktivitas cepat..." aria-label="Tambah aktivitas cepat" class="rs-input !rounded-2xl flex-1 text-sm">
+                            <input type="hidden" name="time_slot" value="Hari Ini • 19:00 - 19:30">
+                            <input type="hidden" name="category" value="Aktivitas Pribadi">
+                            <input type="hidden" name="subject" value="Umum">
+                            <button type="submit" aria-label="Simpan aktivitas cepat" class="rs-btn rs-btn-primary !rounded-full w-10 h-10 p-0 shrink-0 font-bold text-base">+</button>
+                        </form>
                     </div>
                 </div>
             </section>
 
-            {{-- ============ TAB: TUGAS & NILAI ============ --}}
+            {{-- ============ TAB 2: TUGAS & NILAI ============ --}}
             <section data-tab-panel="student" data-tab="tasks" class="{{ $tab === 'tasks' ? '' : 'hidden' }} space-y-5">
-                <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                    {{-- Progress Tracker --}}
-                    <div class="lg:col-span-7 rs-card space-y-5">
-                        <div class="flex items-center justify-between gap-3">
-                            <div class="min-w-0">
-                                <h2 class="rs-card-title">Progres Tugas</h2>
-                                <p class="rs-card-desc">Diurutkan dari tenggat waktu terdekat.</p>
-                            </div>
-                            <span class="rs-badge rs-badge-info num">{{ $completedTasks }}/{{ $totalTasks }} selesai</span>
-                        </div>
+                {{-- Filter Bar --}}
+                <div class="rounded-3xl bg-white border border-slate-200/70 rs-shadow-soft p-4 sm:p-5 space-y-3">
+                    <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter mata pelajaran">
+                        <button type="button" data-task-subj-filter="all" onclick="setTaskSubjectFilter('all')"
+                                class="rs-task-subj-pill rounded-full px-3.5 py-1.5 text-xs font-semibold transition bg-[#1769AA] text-white border border-[#1769AA]">
+                            Semua Mapel
+                        </button>
+                        @foreach ($subjectList as $subj)
+                            <button type="button" data-task-subj-filter="{{ $subj }}" onclick="setTaskSubjectFilter(this.dataset.taskSubjFilter)"
+                                    class="rs-task-subj-pill rounded-full px-3.5 py-1.5 text-xs font-semibold transition bg-slate-100 text-slate-600 border border-transparent hover:bg-slate-200/70">
+                                {{ $subj }}
+                            </button>
+                        @endforeach
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100" role="group" aria-label="Filter status tugas">
+                        <span class="text-xs font-medium text-slate-500 mr-1">Status:</span>
+                        <button type="button" data-task-filter="all" onclick="setTaskStatusFilter('all')"
+                                class="rs-task-pill rounded-full px-3 py-1 text-xs font-semibold transition bg-[#EAF4FF] text-[#1769AA] border border-[#BFDBFE]">
+                            Semua
+                        </button>
+                        <button type="button" data-task-filter="Belum Mulai" onclick="setTaskStatusFilter('Belum Mulai')"
+                                class="rs-task-pill rounded-full px-3 py-1 text-xs font-semibold transition bg-slate-100 text-slate-600 border border-transparent hover:bg-slate-200/70">
+                            Belum
+                        </button>
+                        <button type="button" data-task-filter="Dikerjakan" onclick="setTaskStatusFilter('Dikerjakan')"
+                                class="rs-task-pill rounded-full px-3 py-1 text-xs font-semibold transition bg-slate-100 text-slate-600 border border-transparent hover:bg-slate-200/70">
+                            Dikerjakan
+                        </button>
+                        <button type="button" data-task-filter="Selesai" onclick="setTaskStatusFilter('Selesai')"
+                                class="rs-task-pill rounded-full px-3 py-1 text-xs font-semibold transition bg-slate-100 text-slate-600 border border-transparent hover:bg-slate-200/70">
+                            Selesai
+                        </button>
+                    </div>
+                </div>
 
-                        <div class="space-y-4">
-                            @forelse ($assignments as $a)
+                {{-- Pelacak Progres Tugas 3-Tahap --}}
+                <div class="rounded-3xl bg-white border border-slate-200/70 rs-shadow-soft p-5 sm:p-6 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="min-w-0">
+                            <h2 class="rs-card-title text-slate-900">Pelacak Progres Tugas</h2>
+                            <p class="rs-card-desc">Diurutkan dari tenggat waktu terdekat.</p>
+                        </div>
+                        <span class="rs-badge rs-badge-info num">{{ $completedTasks }}/{{ $totalTasks }} selesai</span>
+                    </div>
+
+                    @if (count($assignments) > 0)
+                        <div id="task-list" class="space-y-3">
+                            @foreach ($assignments as $a)
                                 @php
-                                    $stageIdx = array_search($a['progress_status'], $stages, true);
-                                    $stageIdx = $stageIdx === false ? 0 : $stageIdx;
-                                    $done = $a['progress_status'] === 'Selesai';
+                                    $status = $a['progress_status'] ?? 'Belum Mulai';
+                                    $done = $status === 'Selesai';
+                                    $aSubj = $a['subject'] ?? 'Umum';
+                                    $aPal = $getPal($aSubj);
                                     $daysLeft = null;
                                     try {
                                         $daysLeft = $today->diffInDays(\Carbon\Carbon::parse($a['due_date'])->startOfDay(), false);
                                     } catch (\Throwable $e) {
                                     }
                                     $overdue = !$done && $daysLeft !== null && $daysLeft < 0;
+                                    $dueSoon = !$done && $daysLeft !== null && $daysLeft >= 0 && $daysLeft <= 3;
+                                    $dueBadgeClass = $overdue ? 'rs-badge-danger' : ($dueSoon ? 'rs-badge-warning' : 'rs-badge-neutral');
                                     $itemKkm = (int) ($a['kkm'] ?? $kkm);
+                                    $hasGrade = !empty($a['grade']) && isset($a['grade']['score']);
+                                    $gradePass = $hasGrade && (float) $a['grade']['score'] >= $itemKkm;
                                 @endphp
-                                <div class="p-4 sm:p-5 rounded-xl border {{ $overdue ? 'border-[#FDA4AF] bg-[#FFF1F2]/40' : 'border-slate-200/80 bg-white' }} space-y-4">
-                                    <div class="flex items-start justify-between gap-3">
-                                        <div class="min-w-0">
-                                            <span class="text-xs font-semibold text-[#1769AA]">{{ $a['subject'] }} &middot; {{ $a['type'] ?? 'Tugas' }}</span>
-                                            <h3 class="text-sm font-semibold text-slate-900 mt-0.5">{{ $a['title'] }}</h3>
-                                            @if (!empty($a['description']))
-                                                <p class="text-xs text-slate-500 mt-0.5 line-clamp-1" title="{{ $a['description'] }}">{{ $a['description'] }}</p>
+                                <div data-task-row data-task-status="{{ $status }}" data-task-subject="{{ $aSubj }}"
+                                     class="rounded-2xl border border-slate-200/70 bg-white hover:bg-slate-50/50 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 transition">
+                                    <div class="min-w-0 space-y-1.5">
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold {{ $aPal['badge'] }}">
+                                                {{ $aSubj }}
+                                            </span>
+                                            <span class="rs-badge rs-badge-neutral text-[11px]">{{ $a['type'] ?? 'Tugas' }}</span>
+                                            @if ($hasGrade)
+                                                <span class="rs-badge num {{ $gradePass ? 'rs-badge-success' : 'rs-badge-danger' }}">
+                                                    Nilai {{ $a['grade']['score'] }}
+                                                </span>
                                             @endif
                                         </div>
-                                        <div class="text-right shrink-0">
-                                            <div class="num text-xs text-slate-500">{{ $a['due_date'] }}</div>
-                                            @if ($done)
-                                                <span class="rs-badge rs-badge-success mt-1">Selesai</span>
-                                            @elseif ($daysLeft === null)
-                                            @elseif ($overdue)
-                                                <span class="rs-badge rs-badge-danger num mt-1">Lewat {{ abs((int) $daysLeft) }} hari</span>
-                                            @elseif ((int) $daysLeft === 0)
-                                                <span class="rs-badge rs-badge-warning mt-1">Hari ini</span>
-                                            @else
-                                                <span class="rs-badge {{ $daysLeft <= 3 ? 'rs-badge-warning' : 'rs-badge-neutral' }} num mt-1">{{ (int) $daysLeft }} hari lagi</span>
+                                        <h3 class="text-sm sm:text-[15px] font-semibold text-slate-900">{{ $a['title'] }}</h3>
+                                        <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                            @if (!empty($a['teacher_name']))
+                                                <span class="font-medium text-slate-600">{{ $a['teacher_name'] }}</span>
+                                                <span class="text-slate-300">&middot;</span>
+                                            @endif
+                                            @if (!empty($a['due_date']))
+                                                <span class="rs-badge {{ $dueBadgeClass }} num">
+                                                    @if ($overdue)
+                                                        Lewat {{ abs((int) $daysLeft) }} hari ({{ $a['due_date'] }})
+                                                    @elseif ($daysLeft === 0)
+                                                        Hari ini ({{ $a['due_date'] }})
+                                                    @elseif ($dueSoon)
+                                                        {{ (int) $daysLeft }} hari lagi ({{ $a['due_date'] }})
+                                                    @else
+                                                        Tenggat {{ $a['due_date'] }}
+                                                    @endif
+                                                </span>
                                             @endif
                                         </div>
                                     </div>
 
-                                    {{-- 3-Stage Stepper --}}
-                                    <ol class="flex items-center gap-2">
-                                        @foreach ($stages as $i => $st)
-                                            <li class="flex items-center gap-1.5 sm:gap-2 {{ $i < 2 ? 'flex-1' : '' }}">
-                                                <span class="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold num shrink-0 {{ $i <= $stageIdx ? ($done ? 'bg-[#047857] text-white' : 'bg-[#1769AA] text-white') : 'bg-slate-100 text-slate-400' }}">
-                                                    {{ $i < $stageIdx || $done ? '✓' : $i + 1 }}
-                                                </span>
-                                                <span class="text-xs font-medium whitespace-nowrap {{ $i <= $stageIdx ? 'text-slate-900' : 'text-slate-400' }}">{{ $st }}</span>
-                                                @if ($i < 2)
-                                                    <span class="flex-1 h-0.5 rounded-full {{ $i < $stageIdx ? ($done ? 'bg-[#8DD6B0]' : 'bg-[#1769AA]') : 'bg-slate-200' }}"></span>
-                                                @endif
-                                            </li>
-                                        @endforeach
-                                    </ol>
-
-                                    @if (!empty($a['grade']))
-                                        @php $pass = (int) $a['grade']['score'] >= $itemKkm; @endphp
-                                        <div class="flex items-center justify-between text-sm px-3 py-2 rounded-lg bg-[#F7FAFC] border border-slate-100">
-                                            <span class="text-slate-600">
-                                                Nilai <strong class="num text-slate-900">{{ $a['grade']['score'] }}</strong>
-                                                <span class="num text-slate-400">/ KKM {{ $itemKkm }}</span>
-                                            </span>
-                                            <span class="rs-badge {{ $pass ? 'rs-badge-success' : 'rs-badge-danger' }}">
-                                                {{ $pass ? 'Tuntas' : 'Perlu Latihan' }}
-                                            </span>
-                                        </div>
-                                    @endif
-
-                                    <form action="{{ route('student.assignments.progress', $a['id']) }}" method="POST" class="flex flex-wrap items-center gap-2">
+                                    {{-- 3-Stage Segmented Control --}}
+                                    <form action="{{ route('student.assignments.progress', $a['id']) }}" method="POST"
+                                          class="inline-flex items-center rounded-full bg-slate-100 p-1 gap-1 shrink-0 self-start lg:self-center">
                                         @csrf
-                                        <select name="status" class="rs-input w-auto" aria-label="Status progres {{ $a['title'] }}">
-                                            @foreach ($stages as $st)
-                                                <option value="{{ $st }}" {{ $a['progress_status'] === $st ? 'selected' : '' }}>{{ $st }}</option>
-                                            @endforeach
-                                        </select>
-                                        <input type="text" name="note" value="{{ $a['submission']['note'] ?? '' }}" placeholder="Catatan progres..." class="rs-input flex-1 min-w-[10rem]">
-                                        <button type="submit" class="rs-btn rs-btn-primary rs-btn-sm">Simpan</button>
+                                        <input type="hidden" name="note" value="{{ $a['submission']['note'] ?? '' }}">
+                                        @foreach ($stages as $st)
+                                            @php
+                                                $active = $status === $st['value'];
+                                                $btnClass = $active
+                                                    ? ($st['value'] === 'Selesai'
+                                                        ? 'bg-[#047857] text-white shadow-sm'
+                                                        : ($st['value'] === 'Dikerjakan'
+                                                            ? 'bg-[#1769AA] text-white shadow-sm'
+                                                            : 'bg-white text-slate-900 shadow-sm'))
+                                                    : 'text-slate-600 hover:text-slate-900';
+                                            @endphp
+                                            <button type="submit" name="status" value="{{ $st['value'] }}"
+                                                    class="px-3.5 py-1.5 rounded-full text-xs font-semibold transition whitespace-nowrap {{ $btnClass }}">
+                                                {{ $st['label'] }}
+                                            </button>
+                                        @endforeach
                                     </form>
                                 </div>
-                            @empty
-                                <p class="text-sm text-slate-400">Belum ada tugas yang tersedia.</p>
-                            @endforelse
+                            @endforeach
+                        </div>
+                        <p id="task-empty-filter" class="hidden text-sm text-slate-400 text-center py-6">
+                            Tidak ada tugas yang sesuai dengan filter.
+                        </p>
+                    @else
+                        <p class="text-sm text-slate-400 py-4">Belum ada tugas yang tersedia.</p>
+                    @endif
+                </div>
+
+                {{-- Statistik & Riwayat Nilai --}}
+                <div class="rounded-3xl bg-white border border-slate-200/70 rs-shadow-soft p-5 sm:p-6 space-y-5">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <h2 class="rs-card-title text-slate-900">Statistik &amp; Riwayat Nilai (vs KKM {{ $kkm }})</h2>
+                            <p class="rs-card-desc">Perbandingan rata-rata nilai di setiap mata pelajaran terhadap batas KKM.</p>
+                        </div>
+                        <div class="flex items-center gap-3 shrink-0">
+                            <div class="text-right">
+                                <div class="rs-label">Rata-rata</div>
+                                <div class="rs-stat-value num text-2xl sm:text-3xl {{ $avgPass ? 'text-[#1769AA]' : 'text-[#92400E]' }}">{{ $avgScore }}</div>
+                            </div>
+                            <span class="rs-badge {{ $avgPass ? 'rs-badge-success' : 'rs-badge-warning' }}">
+                                {{ $avgPass ? 'Tuntas KKM' : 'Perlu Perbaikan' }}
+                            </span>
                         </div>
                     </div>
 
-                    {{-- Grade Summary & Charts --}}
-                    <div class="lg:col-span-5 space-y-5">
-                        <div class="rs-card space-y-4">
-                            <div class="flex items-center justify-between gap-3">
-                                <h2 class="rs-card-title">Ringkasan Nilai</h2>
-                                <span class="rs-badge rs-badge-neutral num">KKM {{ $kkm }}</span>
-                            </div>
-                            <div class="grid grid-cols-3 gap-3">
-                                <div class="p-3 rounded-xl bg-[#F7FAFC] border border-slate-100">
-                                    <div class="rs-label">Rata-rata</div>
-                                    <div class="rs-stat-value num text-2xl mt-0.5 {{ $avgPass ? 'text-[#1769AA]' : 'text-[#E11D48]' }}">{{ $avgScore }}</div>
-                                </div>
-                                <div class="p-3 rounded-xl bg-[#F7FAFC] border border-slate-100">
-                                    <div class="rs-label">Tuntas</div>
-                                    <div class="rs-stat-value num text-2xl mt-0.5 text-[#047857]">{{ $tuntasCount }}</div>
-                                </div>
-                                <div class="p-3 rounded-xl bg-[#F7FAFC] border border-slate-100">
-                                    <div class="rs-label">Belum Tuntas</div>
-                                    <div class="rs-stat-value num text-2xl mt-0.5 {{ $belowKkmCount > 0 ? 'text-[#E11D48]' : 'text-slate-400' }}">{{ $belowKkmCount }}</div>
-                                </div>
-                            </div>
-                            <div class="h-60"><canvas id="studentGradeChart"></canvas></div>
-                        </div>
+                    <div class="h-64 w-full">
+                        <canvas id="studentSubjectChart"></canvas>
+                    </div>
 
-                        @if ($hasAttChart)
-                            <div class="rs-card space-y-4">
-                                <div class="flex items-center justify-between gap-3">
-                                    <h2 class="rs-card-title">Tren Kehadiran</h2>
-                                    <span class="rs-badge rs-badge-success num">{{ $metrics['attendance_rate'] }}%</span>
-                                </div>
-                                <div class="h-44"><canvas id="studentAttChart"></canvas></div>
-                            </div>
+                    <div class="overflow-x-auto pt-3 border-t border-slate-100">
+                        @if (count($grades) > 0)
+                            <table class="rs-table w-full text-left">
+                                <thead>
+                                    <tr>
+                                        <th class="rounded-tl-2xl">Tugas</th>
+                                        <th>Mata Pelajaran</th>
+                                        <th>Nilai</th>
+                                        <th>Status</th>
+                                        <th class="rounded-tr-2xl">Tanggal</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach ($grades as $g)
+                                        @php
+                                            $gKkm = (int) ($g['kkm'] ?? $kkm);
+                                            $gPass = (float) ($g['score'] ?? 0) >= $gKkm;
+                                            $gSubj = $g['subject'] ?? 'Umum';
+                                            $gPal = $getPal($gSubj);
+                                        @endphp
+                                        <tr data-grade-row data-grade-subject="{{ $gSubj }}">
+                                            <td class="font-medium text-slate-900">{{ $g['assignment_title'] }}</td>
+                                            <td>
+                                                <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold {{ $gPal['badge'] }}">
+                                                    {{ $gSubj }}
+                                                </span>
+                                            </td>
+                                            <td class="num text-slate-900">{{ $g['score'] }}</td>
+                                            <td>
+                                                <span class="rs-badge {{ $gPass ? 'rs-badge-success' : 'rs-badge-warning' }}">
+                                                    {{ $gPass ? 'Tuntas' : 'Perlu Perbaikan' }}
+                                                </span>
+                                            </td>
+                                            <td class="num text-xs text-slate-500 whitespace-nowrap">{{ $g['graded_at'] ?? '-' }}</td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                            <p id="grade-empty-filter" class="hidden text-sm text-slate-400 text-center py-4">
+                                Belum ada nilai untuk mata pelajaran ini.
+                            </p>
+                        @else
+                            <p class="text-sm text-slate-400 py-3">Belum ada riwayat nilai yang tercatat.</p>
                         @endif
                     </div>
                 </div>
             </section>
 
-            {{-- ============ TAB: MASUKAN & REFLEKSI ============ --}}
+            {{-- ============ TAB 3: MASUKAN & REFLEKSI ============ --}}
             <section data-tab-panel="student" data-tab="feedback" class="{{ $tab === 'feedback' ? '' : 'hidden' }} space-y-5">
-                <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                    {{-- Analysis Reports from Teacher --}}
-                    <div class="lg:col-span-7 rs-card space-y-5">
-                        <div class="flex items-center justify-between gap-3">
-                            <div class="min-w-0">
-                                <h2 class="rs-card-title">Masukan Guru</h2>
-                                <p class="rs-card-desc">Laporan analisis belajar terbaru dari gurumu.</p>
-                            </div>
-                            <span class="rs-badge rs-badge-info num">{{ $reportsCount }} laporan</span>
+                {{-- Laporan Analisis Guru (Lintas 5 Mapel) --}}
+                <div class="rounded-3xl bg-white border border-slate-200/70 rs-shadow-soft p-5 sm:p-6 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <h2 class="rs-card-title text-slate-900">Laporan Analisis Guru (Lintas 5 Mapel)</h2>
+                            <p class="rs-card-desc">Evaluasi belajar terbaru yang dibagikan untukmu.</p>
+                        </div>
+                        <span class="rs-badge rs-badge-info num shrink-0">{{ $reportsCount }} laporan</span>
+                    </div>
+
+                    @if ($reportsCount > 0)
+                        <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter mata pelajaran laporan">
+                            <button type="button" data-rep-subj-filter="all" onclick="setReportSubjectFilter('all')"
+                                    class="rs-rep-subj-pill rounded-full px-3.5 py-1 text-xs font-semibold transition bg-[#1769AA] text-white border border-[#1769AA]">
+                                Semua Mapel
+                            </button>
+                            @foreach ($subjectList as $subj)
+                                <button type="button" data-rep-subj-filter="{{ $subj }}" onclick="setReportSubjectFilter(this.dataset.repSubjFilter)"
+                                        class="rs-rep-subj-pill rounded-full px-3.5 py-1 text-xs font-semibold transition bg-slate-100 text-slate-600 border border-transparent hover:bg-slate-200/70">
+                                    {{ $subj }}
+                                </button>
+                            @endforeach
                         </div>
 
-                        <div class="space-y-4">
-                            @forelse ($reports as $rep)
-                                @php $approved = ($rep['status'] ?? '') === 'approved'; @endphp
-                                <article class="p-4 sm:p-5 rounded-xl border border-slate-200/80 bg-white space-y-3">
+                        <div id="report-list" class="space-y-3">
+                            @foreach ($reports as $repIdx => $rep)
+                                @php
+                                    $approved = ($rep['status'] ?? '') === 'approved';
+                                    $msg = (string) ($rep['message'] ?? '');
+                                    $isLong = mb_strlen($msg) > 160;
+                                    $repSubj = $rep['subject'] ?? 'Umum';
+                                    $repPal = $getPal($repSubj);
+                                @endphp
+                                <article data-report-row data-report-subject="{{ $repSubj }}"
+                                         class="rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 space-y-3">
                                     <div class="flex flex-wrap items-center justify-between gap-2">
-                                        <span class="rs-badge {{ $approved ? 'rs-badge-success' : 'rs-badge-danger' }}">
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold {{ $repPal['badge'] }}">
+                                                {{ $repSubj }}
+                                            </span>
+                                            <span class="text-xs font-medium text-slate-600">{{ $rep['teacher_name'] ?? 'Guru' }}</span>
+                                            @if (!empty($rep['time_human']))
+                                                <span class="text-slate-300">&middot;</span>
+                                                <span class="num text-xs text-slate-400">{{ $rep['time_human'] }}</span>
+                                            @endif
+                                        </div>
+                                        <span class="rs-badge rounded-full {{ $approved ? 'rs-badge-success' : 'rs-badge-danger' }}">
                                             {{ $approved ? 'Terverifikasi Guru' : 'Belum Diverifikasi Guru' }}
                                         </span>
-                                        <span class="num text-xs text-slate-400">{{ $rep['time_human'] }}</span>
                                     </div>
-                                    <div>
-                                        <h3 class="text-sm font-semibold text-slate-900">{{ $rep['title'] }}</h3>
-                                        <div class="text-xs text-slate-500">{{ $rep['class_name'] }}</div>
-                                    </div>
-                                    <p class="text-sm text-slate-600 line-clamp-2" title="{{ $rep['message'] }}">{{ $rep['message'] }}</p>
+
+                                    <h3 class="text-sm sm:text-base font-bold text-slate-900">{{ $rep['title'] }}</h3>
+
+                                    @if ($msg !== '')
+                                        <div>
+                                            <p id="rep-msg-{{ $repIdx }}" class="text-sm text-slate-600 leading-relaxed line-clamp-3">{{ $msg }}</p>
+                                            @if ($isLong)
+                                                <button type="button" onclick="toggleReportMessage('rep-msg-{{ $repIdx }}', this)"
+                                                        class="mt-1 text-xs font-semibold text-[#1769AA] hover:underline">
+                                                    Baca selengkapnya
+                                                </button>
+                                            @endif
+                                        </div>
+                                    @endif
+
                                     @if (!empty($rep['action_steps']))
-                                        <div class="p-3 rounded-xl bg-[#EAF4FF]/70 border border-[#BFDBFE]/60 text-sm">
+                                        <div class="p-3.5 rounded-2xl bg-[#EAF4FF]/70 border border-[#BFDBFE]/60 text-sm">
                                             <div class="rs-label text-[#1769AA] font-semibold">Langkah Belajar</div>
                                             <div class="text-slate-700 mt-0.5">{{ $rep['action_steps'] }}</div>
                                         </div>
                                     @endif
+
                                     @if (!empty($rep['teacher_note']))
                                         <div class="text-sm text-slate-600 border-l-2 border-[#8DD6B0] pl-3">
                                             <span class="font-semibold text-slate-800">Catatan Guru:</span> {{ $rep['teacher_note'] }}
                                         </div>
                                     @endif
                                 </article>
-                            @empty
-                                <p class="text-sm text-slate-400">Belum ada masukan dari guru.</p>
-                            @endforelse
+                            @endforeach
                         </div>
-                    </div>
+                        <p id="report-empty-filter" class="hidden text-sm text-slate-400 text-center py-4">
+                            Belum ada laporan analisis untuk mata pelajaran ini.
+                        </p>
+                    @else
+                        <p class="text-sm text-slate-400 py-3">Belum ada masukan atau laporan analisis dari guru.</p>
+                    @endif
+                </div>
 
-                    {{-- Reflection Check-in + History --}}
-                    <div class="lg:col-span-5 space-y-5">
-                        <div class="rs-card space-y-4">
-                            <div>
-                                <h2 class="rs-card-title">Reflection Check-in</h2>
-                                <p class="rs-card-desc">Ceritakan perasaan dan pemahaman belajarmu hari ini.</p>
+                {{-- Reflection Check-in + History --}}
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                    {{-- Left (6/12): Form --}}
+                    <div class="lg:col-span-6 rounded-3xl bg-white border border-slate-200/70 rs-shadow-soft p-5 sm:p-6 space-y-4">
+                        <div>
+                            <h2 class="rs-card-title text-slate-900">Reflection Check-in</h2>
+                            <p class="rs-card-desc">Ceritakan perasaan dan tingkat pemahamanmu hari ini.</p>
+                        </div>
+
+                        <form action="{{ route('student.reflection.store') }}" method="POST" class="space-y-4">
+                            @csrf
+                            <div class="space-y-1.5">
+                                <label for="ref-class" class="rs-label block">Pilih Mata Pelajaran</label>
+                                <select id="ref-class" name="class_id" required class="rs-input !rounded-2xl">
+                                    @forelse ($classes as $cls)
+                                        <option value="{{ $cls['id'] }}">{{ $cls['subject'] ?? $cls['name'] }} ({{ $cls['name'] }})</option>
+                                    @empty
+                                        <option value="" disabled selected>Belum ada kelas</option>
+                                    @endforelse
+                                </select>
                             </div>
-                            <form action="{{ route('student.reflection.store') }}" method="POST" class="space-y-4">
-                                @csrf
-                                <div class="space-y-1.5">
-                                    <label for="ref-class" class="rs-label block">Pilih Kelas</label>
-                                    <select id="ref-class" name="class_id" required class="rs-input">
-                                        @forelse ($classes as $cls)
-                                            <option value="{{ $cls['id'] }}">{{ $cls['name'] }}</option>
-                                        @empty
-                                            <option value="" disabled selected>Belum ada kelas</option>
-                                        @endforelse
-                                    </select>
-                                </div>
 
-                                <div class="space-y-1.5">
-                                    <span class="rs-label block">Bagaimana perasaanmu hari ini?</span>
-                                    <div class="grid grid-cols-2 gap-2">
-                                        @foreach (['Semangat', 'Fokus', 'Lelah', 'Butuh Bantuan'] as $moodOpt)
-                                            <label class="cursor-pointer">
-                                                <input type="radio" name="mood" value="{{ $moodOpt }}" class="sr-only peer" {{ $loop->first ? 'checked' : '' }} required>
-                                                <span class="block text-center text-xs font-semibold px-3 py-2 rounded-xl border border-slate-200 bg-[#F7FAFC] text-slate-600 transition peer-checked:bg-[#EAF4FF] peer-checked:border-[#1769AA] peer-checked:text-[#1769AA] hover:border-slate-300">
-                                                    {{ $moodOpt }}
-                                                </span>
-                                            </label>
-                                        @endforeach
-                                    </div>
-                                </div>
-
-                                <div class="space-y-1.5">
-                                    <span class="rs-label block">Tingkat Pemahaman (1–5)</span>
-                                    <div class="grid grid-cols-5 gap-2">
-                                        @for ($u = 1; $u <= 5; $u++)
-                                            <label class="cursor-pointer">
-                                                <input type="radio" name="understanding" value="{{ $u }}" class="sr-only peer" {{ $u === 5 ? 'checked' : '' }} required>
-                                                <span class="num block text-center text-sm font-semibold py-2 rounded-xl border border-slate-200 bg-[#F7FAFC] text-slate-600 transition peer-checked:bg-[#1769AA] peer-checked:border-[#1769AA] peer-checked:text-white hover:border-slate-300">
-                                                    {{ $u }}
-                                                </span>
-                                            </label>
-                                        @endfor
-                                    </div>
-                                    <div class="flex justify-between text-[11px] text-slate-400">
-                                        <span>Masih bingung</span>
-                                        <span>Sangat paham</span>
-                                    </div>
-                                </div>
-
-                                <div class="space-y-1.5">
-                                    <label for="ref-note" class="rs-label block">Catatan Refleksi</label>
-                                    <textarea id="ref-note" name="note" required rows="3" placeholder="Materi apa yang sudah dikuasai atau masih perlu dibantu?" class="rs-input"></textarea>
-                                </div>
-
-                                <button type="submit" class="rs-btn rs-btn-primary w-full" {{ $totalClasses === 0 ? 'disabled' : '' }}>Kirim Refleksi</button>
-                            </form>
-                        </div>
-
-                        <div class="rs-card space-y-3">
-                            <h2 class="rs-card-title">Riwayat Refleksi</h2>
-                            @if (count($reflections) > 0)
-                                <div class="divide-y divide-slate-100">
-                                    @foreach (array_slice($reflections, 0, 6) as $ref)
-                                        @php $needHelp = ($ref['mood'] ?? '') === 'Butuh Bantuan' || (int) ($ref['understanding'] ?? 5) <= 2; @endphp
-                                        <div class="py-3 first:pt-1 last:pb-0 space-y-1.5">
-                                            <div class="flex items-center justify-between gap-2">
-                                                <span class="text-sm font-medium text-slate-800 truncate">{{ $ref['class_name'] }}</span>
-                                                <span class="num text-xs text-slate-400 shrink-0">{{ $ref['time_human'] }}</span>
-                                            </div>
-                                            <div class="flex items-center gap-2">
-                                                <span class="rs-badge {{ $needHelp ? 'rs-badge-danger' : (($ref['mood'] ?? '') === 'Lelah' ? 'rs-badge-warning' : 'rs-badge-success') }}">
-                                                    {{ $ref['mood'] }}
-                                                </span>
-                                                <span class="num text-xs text-slate-500">Paham {{ $ref['understanding'] }}/5</span>
-                                            </div>
-                                            <p class="text-xs text-slate-500 line-clamp-2" title="{{ $ref['note'] }}">{{ $ref['note'] }}</p>
-                                        </div>
+                            <div class="space-y-1.5">
+                                <span class="rs-label block">Perasaan Belajar</span>
+                                <input type="hidden" name="mood" id="ref-mood" value="Biasa Saja">
+                                <div class="grid grid-cols-3 gap-2" role="group" aria-label="Pilih perasaan belajar">
+                                    @foreach (['Semangat', 'Biasa Saja', 'Butuh Bantuan'] as $moodOpt)
+                                        @php $isDefaultMood = $moodOpt === 'Biasa Saja'; @endphp
+                                        <button type="button"
+                                                data-mood-btn="{{ $moodOpt }}"
+                                                onclick="selectMood(this.dataset.moodBtn)"
+                                                class="rs-mood-chip rounded-full px-3 py-2 text-xs font-semibold border transition {{ $isDefaultMood ? 'bg-[#EAF4FF] border-[#1769AA] text-[#1769AA]' : 'bg-[#F7FAFC] border-slate-200 text-slate-600 hover:border-slate-300' }}">
+                                            {{ $moodOpt }}
+                                        </button>
                                     @endforeach
                                 </div>
-                            @else
-                                <p class="text-sm text-slate-400">Belum ada refleksi yang dikirim.</p>
-                            @endif
-                        </div>
+                            </div>
+
+                            <div class="space-y-1.5">
+                                <span class="rs-label block">Tingkat Pemahaman (1–5)</span>
+                                <input type="hidden" name="understanding" id="ref-understanding" value="4">
+                                <div class="grid grid-cols-5 gap-2" role="group" aria-label="Pilih tingkat pemahaman">
+                                    @for ($u = 1; $u <= 5; $u++)
+                                        @php $isDefaultU = $u === 4; @endphp
+                                        <button type="button"
+                                                data-understanding-btn="{{ $u }}"
+                                                onclick="selectUnderstanding({{ $u }})"
+                                                class="rs-und-pill num rounded-full py-2 text-sm font-semibold border transition {{ $isDefaultU ? 'bg-[#1769AA] border-[#1769AA] text-white' : 'bg-[#F7FAFC] border-slate-200 text-slate-600 hover:border-slate-300' }}">
+                                            {{ $u }}
+                                        </button>
+                                    @endfor
+                                </div>
+                                <div class="flex justify-between text-[11px] text-slate-400">
+                                    <span>Masih bingung</span>
+                                    <span>Sangat paham</span>
+                                </div>
+                            </div>
+
+                            <div class="space-y-1.5">
+                                <label for="ref-note" class="rs-label block">Catatan Refleksi</label>
+                                <textarea id="ref-note" name="note" required rows="3" placeholder="Materi apa yang sudah dikuasai atau masih perlu dibantu?" class="rs-input !rounded-2xl"></textarea>
+                            </div>
+
+                            <button type="submit" class="rs-btn rs-btn-primary !rounded-full w-full" {{ $totalClasses === 0 ? 'disabled' : '' }}>
+                                Kirim Refleksi
+                            </button>
+                        </form>
+                    </div>
+
+                    {{-- Right (6/12): Riwayat Refleksi --}}
+                    <div class="lg:col-span-6 rounded-3xl bg-white border border-slate-200/70 rs-shadow-soft p-5 sm:p-6 space-y-4">
+                        <h2 class="rs-card-title text-slate-900">Riwayat Refleksi</h2>
+                        @if (count($reflections) > 0)
+                            <div class="space-y-2.5">
+                                @foreach ($reflections as $ref)
+                                    @php
+                                        $mood = $ref['mood'] ?? 'Biasa Saja';
+                                        $needHelp = $mood === 'Butuh Bantuan' || (int) ($ref['understanding'] ?? 5) <= 2;
+                                        $moodBadge = $needHelp ? 'rs-badge-danger' : (in_array($mood, ['Lelah', 'Biasa Saja'], true) ? 'rs-badge-warning' : 'rs-badge-success');
+                                        $refSubj = $ref['subject'] ?? $ref['class_name'] ?? 'Umum';
+                                        $refPal = $getPal($refSubj);
+                                    @endphp
+                                    <div class="rounded-2xl border border-slate-200/70 bg-slate-50/50 p-3.5 space-y-1.5">
+                                        <div class="flex items-center justify-between gap-2 flex-wrap">
+                                            <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold {{ $refPal['badge'] }}">
+                                                {{ $refSubj }}
+                                            </span>
+                                            <span class="num text-xs text-slate-400 shrink-0">{{ $ref['time_human'] ?? '' }}</span>
+                                        </div>
+                                        <div class="flex items-center gap-2">
+                                            <span class="rs-badge {{ $moodBadge }}">{{ $mood }}</span>
+                                            <span class="num text-xs text-slate-600">Pemahaman {{ $ref['understanding'] ?? '-' }}/5</span>
+                                        </div>
+                                        <p class="text-xs text-slate-600 line-clamp-2" title="{{ $ref['note'] ?? '' }}">{{ $ref['note'] ?? '' }}</p>
+                                    </div>
+                                @endforeach
+                            </div>
+                        @else
+                            <p class="text-sm text-slate-400 py-3">Belum ada refleksi yang dikirim.</p>
+                        @endif
                     </div>
                 </div>
             </section>
@@ -806,77 +1077,409 @@
     </div>
 </div>
 
-{{-- Modal: Gabung Kelas --}}
+{{-- Modal 1: Gabung Kelas --}}
 <div id="modal-join-class" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="modal-join-title">
     <div class="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onclick="closeModal('modal-join-class')"></div>
-    <div class="relative rs-card w-full max-w-sm space-y-4 shadow-xl">
+    <div class="relative rounded-3xl bg-white border border-slate-200/70 rs-shadow-soft p-6 w-full max-w-sm space-y-4 shadow-xl">
         <div class="flex items-center justify-between">
-            <h2 id="modal-join-title" class="rs-card-title">Gabung Kelas</h2>
-            <button type="button" onclick="closeModal('modal-join-class')" aria-label="Tutup modal" class="text-slate-400 hover:text-slate-700 text-xl leading-none">&times;</button>
+            <h2 id="modal-join-title" class="rs-card-title text-slate-900">Gabung Kelas</h2>
+            <button type="button" onclick="closeModal('modal-join-class')" aria-label="Tutup modal" class="w-8 h-8 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-xl leading-none">&times;</button>
         </div>
         <p class="rs-card-desc">Masukkan kode kelas yang dibagikan oleh gurumu.</p>
         <form action="{{ route('student.classes.join') }}" method="POST" class="space-y-3">
             @csrf
-            <input type="text" name="class_code" required placeholder="RS-XXXX" class="rs-input num font-mono uppercase tracking-wider">
-            <button type="submit" class="rs-btn rs-btn-primary w-full">Gabung</button>
+            <input type="text" name="class_code" required placeholder="RS-XXXX" class="rs-input !rounded-2xl num font-mono uppercase tracking-wider">
+            <button type="submit" class="rs-btn rs-btn-primary !rounded-full w-full">Gabung</button>
         </form>
+    </div>
+</div>
+
+{{-- Modal 2: Tambah Blok Belajar / Aktivitas --}}
+<div id="modal-add-activity" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="modal-sched-title">
+    <div class="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onclick="closeModal('modal-add-activity')"></div>
+    <div class="relative rounded-3xl bg-white border border-slate-200/70 rs-shadow-soft p-6 w-full max-w-md space-y-4 shadow-xl">
+        <div class="flex items-center justify-between">
+            <h2 id="modal-sched-title" class="rs-card-title text-slate-900">Tambah Blok Belajar</h2>
+            <button type="button" onclick="closeModal('modal-add-activity')" aria-label="Tutup modal" class="w-8 h-8 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-xl leading-none">&times;</button>
+        </div>
+        <p class="rs-card-desc">Susun jadwal belajar atau aktivitas baru ke Smart Scheduler.</p>
+        <form action="{{ route('student.scheduler.activity') }}" method="POST" class="space-y-3">
+            @csrf
+            <div class="space-y-1">
+                <label for="sched-title" class="rs-label block">Nama Aktivitas</label>
+                <input type="text" id="sched-title" name="title" required placeholder="Contoh: Latihan soal Dasar Desain Grafis" class="rs-input !rounded-2xl">
+            </div>
+            <div class="space-y-1">
+                <label for="sched-slot" class="rs-label block">Slot Waktu</label>
+                <input type="text" id="sched-slot" name="time_slot" required placeholder="Contoh: Hari Ini • 16:00 - 17:00" class="rs-input !rounded-2xl">
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="space-y-1">
+                    <label for="sched-category" class="rs-label block">Kategori</label>
+                    <select id="sched-category" name="category" required class="rs-input !rounded-2xl">
+                        <option value="Belajar Mandiri">Belajar Mandiri</option>
+                        <option value="Tugas">Tugas</option>
+                        <option value="Review Materi">Ulasan Materi</option>
+                        <option value="Akademik">Akademik</option>
+                        <option value="Aktivitas Pribadi">Aktivitas Pribadi</option>
+                    </select>
+                </div>
+                <div class="space-y-1">
+                    <label for="sched-subject" class="rs-label block">Mata Pelajaran</label>
+                    <select id="sched-subject" name="subject" class="rs-input !rounded-2xl">
+                        <option value="Umum">Umum</option>
+                        @foreach ($subjectList as $subj)
+                            <option value="{{ $subj }}">{{ $subj }}</option>
+                        @endforeach
+                    </select>
+                </div>
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-2">
+                <button type="button" onclick="closeModal('modal-add-activity')" class="rs-btn rs-btn-ghost rs-btn-sm !rounded-full">Batal</button>
+                <button type="submit" class="rs-btn rs-btn-primary rs-btn-sm !rounded-full">Simpan Jadwal</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{{-- Modal 3: Riwayat Presensi --}}
+<div id="modal-att-history" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="modal-att-title">
+    <div class="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onclick="closeModal('modal-att-history')"></div>
+    <div class="relative rounded-3xl bg-white border border-slate-200/70 rs-shadow-soft p-6 w-full max-w-lg space-y-4 shadow-xl max-h-[85vh] flex flex-col">
+        <div class="flex items-center justify-between shrink-0">
+            <h2 id="modal-att-title" class="rs-card-title text-slate-900">Riwayat Presensi</h2>
+            <button type="button" onclick="closeModal('modal-att-history')" aria-label="Tutup modal" class="w-8 h-8 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-xl leading-none">&times;</button>
+        </div>
+        <div class="overflow-y-auto overflow-x-auto flex-1">
+            @if (count($attendance) > 0)
+                <table class="rs-table w-full text-left">
+                    <thead>
+                        <tr>
+                            <th>Mata Pelajaran</th>
+                            <th>Tanggal</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (array_slice($attendance, 0, 15) as $att)
+                            @php
+                                $attSubj = $att['subject'] ?? $att['class_name'] ?? '-';
+                                $attPal = $getPal($attSubj);
+                            @endphp
+                            <tr>
+                                <td>
+                                    <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold {{ $attPal['badge'] }}">
+                                        {{ $attSubj }}
+                                    </span>
+                                </td>
+                                <td class="num text-xs text-slate-500 whitespace-nowrap">
+                                    {{ $att['date'] ?? '-' }}@if (!empty($att['time'])) · {{ str_replace(':', '.', substr((string) $att['time'], 0, 5)) }}@endif
+                                </td>
+                                <td>
+                                    <span class="rs-badge {{ $attBadge($att['status'] ?? '') }}">{{ $att['status'] ?? '-' }}</span>
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            @else
+                <p class="text-sm text-slate-400 py-4 text-center">Belum ada riwayat presensi.</p>
+            @endif
+        </div>
     </div>
 </div>
 
 @push('scripts')
 <script>
-    function highlightActivityForm() {
-        const form = document.getElementById('form-add-activity');
-        if (!form) return;
-        form.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        form.classList.add('ring-2', 'ring-offset-4', 'ring-[#0EA5E9]/40');
-        setTimeout(() => {
-            form.classList.remove('ring-2', 'ring-offset-4', 'ring-[#0EA5E9]/40');
-        }, 1600);
-    }
+    const RS_TODAY_ATT = @json($todayAttByClass);
+    const RS_TOTAL_CLASSES = {{ $totalClasses }};
+    const RS_CHECKED_COUNT = {{ count($checkedInIds) }};
 
-    function focusAddActivity() {
-        highlightActivityForm();
-        const titleInput = document.getElementById('act-title');
-        if (titleInput) titleInput.focus({ preventScroll: true });
-    }
+    function syncAttendanceClass(classId) {
+        const hadir = document.getElementById('att-class-hadir');
+        const izin = document.getElementById('att-class-izin');
+        if (hadir) hadir.value = classId;
+        if (izin) izin.value = classId;
 
-    function scheduleTask(title, slot) {
-        const titleInput = document.getElementById('act-title');
-        const slotInput = document.getElementById('act-slot');
-        const catInput = document.getElementById('act-category');
-        if (titleInput) titleInput.value = title || '';
-        if (slotInput) slotInput.value = slot || '';
-        if (catInput) catInput.value = 'Belajar Prioritas';
-        highlightActivityForm();
-        if (slotInput && title && !slot) {
-            slotInput.focus({ preventScroll: true });
-        } else if (titleInput) {
-            titleInput.focus({ preventScroll: true });
+        const rec = RS_TODAY_ATT[classId] || null;
+        const statusWrap = document.getElementById('att-status-wrap');
+        const actionRow = document.getElementById('att-action-row');
+        const doneNote = document.getElementById('att-done-note');
+        const doneText = document.getElementById('att-done-text');
+
+        if (rec) {
+            const isPres = rec.status === 'Hadir';
+            if (statusWrap) {
+                statusWrap.innerHTML =
+                    `<span class="rs-badge ${isPres ? 'rs-badge-success' : 'rs-badge-warning'}">${isPres ? 'Sudah Hadir' : rec.status}</span>` +
+                    (rec.time ? `<span class="num text-xs text-slate-600">Pukul ${rec.time}</span>` : '');
+            }
+            if (actionRow) actionRow.classList.add('hidden');
+            if (doneNote) {
+                doneNote.classList.remove('hidden');
+                doneNote.classList.add('flex');
+            }
+            if (doneText) {
+                doneText.textContent = RS_CHECKED_COUNT >= RS_TOTAL_CLASSES
+                    ? 'Semua mata pelajaran hari ini sudah tercatat.'
+                    : 'Presensi mata pelajaran ini sudah tercatat.';
+            }
+        } else {
+            if (statusWrap) {
+                statusWrap.innerHTML =
+                    `<span class="rs-badge rs-badge-warning">Belum Absen Hari Ini</span>` +
+                    `<span class="num text-xs text-slate-600">${RS_CHECKED_COUNT}/${RS_TOTAL_CLASSES} mapel tercatat</span>`;
+            }
+            if (actionRow) actionRow.classList.remove('hidden');
+            if (doneNote) {
+                doneNote.classList.add('hidden');
+                doneNote.classList.remove('flex');
+            }
         }
     }
 
+    function openScheduleModal(title = '', slot = '', category = 'Belajar Mandiri', subject = '') {
+        const titleEl = document.getElementById('sched-title');
+        const slotEl = document.getElementById('sched-slot');
+        const catEl = document.getElementById('sched-category');
+        const subjEl = document.getElementById('sched-subject');
+        if (titleEl) titleEl.value = title || '';
+        if (slotEl) slotEl.value = slot || 'Hari Ini • 16:00 - 17:00';
+        if (catEl) {
+            const exists = Array.from(catEl.options).some((opt) => opt.value === category);
+            catEl.value = exists ? category : 'Belajar Mandiri';
+        }
+        if (subjEl) {
+            const targetSubj = subject || 'Umum';
+            const exists = Array.from(subjEl.options).some((opt) => opt.value === targetSubj);
+            subjEl.value = exists ? targetSubj : 'Umum';
+        }
+        openModal('modal-add-activity');
+        if (titleEl) setTimeout(() => titleEl.focus(), 50);
+    }
+
+    function filterScheduler(cat) {
+        document.querySelectorAll('.rs-sched-pill').forEach((btn) => {
+            const active = btn.dataset.schedFilter === cat;
+            btn.className = active
+                ? 'rs-sched-pill rounded-full px-3.5 py-1 text-xs font-semibold transition bg-[#EAF4FF] text-[#1769AA] border border-[#BFDBFE]'
+                : 'rs-sched-pill rounded-full px-3.5 py-1 text-xs font-semibold transition bg-slate-100 text-slate-600 border border-transparent hover:bg-slate-200/70';
+        });
+        let visible = 0;
+        document.querySelectorAll('[data-sched-item]').forEach((item) => {
+            const show = cat === 'all' || item.dataset.schedCat === cat;
+            item.classList.toggle('hidden', !show);
+            if (show) visible++;
+        });
+        const emptyEl = document.getElementById('sched-empty-filter');
+        if (emptyEl) emptyEl.classList.toggle('hidden', visible > 0);
+    }
+
+    let currentTaskStatus = 'all';
+    let currentTaskSubject = 'all';
+
+    function setTaskSubjectFilter(subject) {
+        currentTaskSubject = subject;
+        document.querySelectorAll('.rs-task-subj-pill').forEach((btn) => {
+            const active = btn.dataset.taskSubjFilter === subject;
+            btn.className = active
+                ? 'rs-task-subj-pill rounded-full px-3.5 py-1.5 text-xs font-semibold transition bg-[#1769AA] text-white border border-[#1769AA]'
+                : 'rs-task-subj-pill rounded-full px-3.5 py-1.5 text-xs font-semibold transition bg-slate-100 text-slate-600 border border-transparent hover:bg-slate-200/70';
+        });
+        filterTasks();
+    }
+
+    function setTaskStatusFilter(status) {
+        currentTaskStatus = status;
+        document.querySelectorAll('.rs-task-pill').forEach((btn) => {
+            const active = btn.dataset.taskFilter === status;
+            btn.className = active
+                ? 'rs-task-pill rounded-full px-3 py-1 text-xs font-semibold transition bg-[#EAF4FF] text-[#1769AA] border border-[#BFDBFE]'
+                : 'rs-task-pill rounded-full px-3 py-1 text-xs font-semibold transition bg-slate-100 text-slate-600 border border-transparent hover:bg-slate-200/70';
+        });
+        filterTasks();
+    }
+
+    function filterTasks() {
+        let visible = 0;
+        document.querySelectorAll('[data-task-row]').forEach((row) => {
+            const matchStatus = currentTaskStatus === 'all' || row.dataset.taskStatus === currentTaskStatus;
+            const matchSubj = currentTaskSubject === 'all' || row.dataset.taskSubject === currentTaskSubject;
+            const show = matchStatus && matchSubj;
+            row.classList.toggle('hidden', !show);
+            if (show) visible++;
+        });
+        const emptyEl = document.getElementById('task-empty-filter');
+        if (emptyEl) emptyEl.classList.toggle('hidden', visible > 0);
+
+        let visibleGrades = 0;
+        document.querySelectorAll('[data-grade-row]').forEach((row) => {
+            const show = currentTaskSubject === 'all' || row.dataset.gradeSubject === currentTaskSubject;
+            row.classList.toggle('hidden', !show);
+            if (show) visibleGrades++;
+        });
+        const emptyGradeEl = document.getElementById('grade-empty-filter');
+        if (emptyGradeEl) emptyGradeEl.classList.toggle('hidden', visibleGrades > 0);
+    }
+
+    function jumpToSubjectTasks(subject) {
+        if (typeof rsSwitchTab === 'function') {
+            rsSwitchTab('student', 'tasks');
+        }
+        setTaskStatusFilter('all');
+        setTaskSubjectFilter(subject);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function setReportSubjectFilter(subject) {
+        document.querySelectorAll('.rs-rep-subj-pill').forEach((btn) => {
+            const active = btn.dataset.repSubjFilter === subject;
+            btn.className = active
+                ? 'rs-rep-subj-pill rounded-full px-3.5 py-1 text-xs font-semibold transition bg-[#1769AA] text-white border border-[#1769AA]'
+                : 'rs-rep-subj-pill rounded-full px-3.5 py-1 text-xs font-semibold transition bg-slate-100 text-slate-600 border border-transparent hover:bg-slate-200/70';
+        });
+        let visible = 0;
+        document.querySelectorAll('[data-report-row]').forEach((row) => {
+            const show = subject === 'all' || row.dataset.reportSubject === subject;
+            row.classList.toggle('hidden', !show);
+            if (show) visible++;
+        });
+        const emptyEl = document.getElementById('report-empty-filter');
+        if (emptyEl) emptyEl.classList.toggle('hidden', visible > 0);
+    }
+
+    function toggleReportMessage(id, btn) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const clamped = el.classList.toggle('line-clamp-3');
+        btn.textContent = clamped ? 'Baca selengkapnya' : 'Ringkas';
+    }
+
+    function selectMood(mood) {
+        const input = document.getElementById('ref-mood');
+        if (input) input.value = mood;
+        document.querySelectorAll('.rs-mood-chip').forEach((btn) => {
+            const active = btn.dataset.moodBtn === mood;
+            btn.className = active
+                ? 'rs-mood-chip rounded-full px-3 py-2 text-xs font-semibold border transition bg-[#EAF4FF] border-[#1769AA] text-[#1769AA]'
+                : 'rs-mood-chip rounded-full px-3 py-2 text-xs font-semibold border transition bg-[#F7FAFC] border-slate-200 text-slate-600 hover:border-slate-300';
+        });
+    }
+
+    function selectUnderstanding(val) {
+        const input = document.getElementById('ref-understanding');
+        if (input) input.value = String(val);
+        document.querySelectorAll('.rs-und-pill').forEach((btn) => {
+            const active = Number(btn.dataset.understandingBtn) === Number(val);
+            btn.className = active
+                ? 'rs-und-pill num rounded-full py-2 text-sm font-semibold border transition bg-[#1769AA] border-[#1769AA] text-white'
+                : 'rs-und-pill num rounded-full py-2 text-sm font-semibold border transition bg-[#F7FAFC] border-slate-200 text-slate-600 hover:border-slate-300';
+        });
+    }
+
+    let studentSubjectChartReady = false;
+    function initStudentSubjectChart() {
+        if (studentSubjectChartReady) return;
+        const canvas = document.getElementById('studentSubjectChart');
+        if (!canvas || !window.Chart) return;
+        studentSubjectChartReady = true;
+
+        if (typeof rsChartDefaults === 'function') rsChartDefaults();
+
+        const rawLabels = @json($subjectChart['labels'] ?? []);
+        const rawScores = @json($subjectChart['scores'] ?? []);
+        const rawColors = @json($subjectChart['colors'] ?? []);
+        const kkmVal = {{ $kkm }};
+
+        const labels = rawLabels.length ? rawLabels : ['Belum ada data'];
+        const scores = rawScores.length ? rawScores : [0];
+        const colors = rawColors.length ? rawColors : ['#1769AA'];
+
+        const plugins = [];
+        if (typeof rsPointValuePlugin !== 'undefined' && rawScores.length) {
+            plugins.push(rsPointValuePlugin);
+        }
+
+        new Chart(canvas, {
+            type: 'bar',
+            data: {
+                labels,
+                datasets: [
+                    {
+                        type: 'bar',
+                        label: 'Rata-rata Nilai',
+                        data: scores,
+                        backgroundColor: colors.map((c) => c + 'CC'),
+                        hoverBackgroundColor: colors,
+                        borderColor: colors,
+                        borderWidth: 1.5,
+                        borderRadius: { topLeft: 12, topRight: 12 },
+                        borderSkipped: 'bottom',
+                        maxBarThickness: 52,
+                        _hideLabels: !rawScores.length
+                    },
+                    {
+                        type: 'line',
+                        label: 'KKM ' + kkmVal,
+                        data: labels.map(() => kkmVal),
+                        borderColor: '#F7C95C',
+                        borderDash: [6, 5],
+                        borderWidth: 2.5,
+                        pointRadius: 0,
+                        tension: 0.35,
+                        fill: false
+                    }
+                ]
+            },
+            plugins,
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                layout: { padding: { top: 20 } },
+                interaction: { mode: 'index', intersect: false },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        max: 100,
+                        border: { display: false },
+                        grid: { color: 'rgba(148,163,184,0.18)', drawTicks: false },
+                        ticks: { padding: 8, stepSize: 25 }
+                    },
+                    x: {
+                        border: { display: false },
+                        grid: { display: false },
+                        ticks: { padding: 8, maxRotation: 0, autoSkip: false }
+                    }
+                },
+                plugins: {
+                    legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, padding: 14 } },
+                    tooltip: { backgroundColor: '#0F172A', padding: 10, cornerRadius: 10 }
+                }
+            }
+        });
+    }
+
+    const tasksPanel = document.querySelector('[data-tab-panel="student"][data-tab="tasks"]');
+    if (tasksPanel) {
+        if (!tasksPanel.classList.contains('hidden')) {
+            requestAnimationFrame(initStudentSubjectChart);
+        }
+        const observer = new MutationObserver(() => {
+            if (!tasksPanel.classList.contains('hidden')) {
+                requestAnimationFrame(initStudentSubjectChart);
+                observer.disconnect();
+            }
+        });
+        observer.observe(tasksPanel, { attributes: true, attributeFilter: ['class'] });
+    }
+
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') closeModal('modal-join-class');
+        if (e.key === 'Escape') {
+            closeModal('modal-join-class');
+            closeModal('modal-add-activity');
+            closeModal('modal-att-history');
+        }
     });
-
-    renderSmoothLineChart('studentGradeChart', @json($gradeChart['labels'] ?? []), @json($gradeChart['scores'] ?? []), {
-        label: 'Nilai Saya',
-        color: '#1769AA',
-        kkm: {{ $kkm }},
-        max: 100,
-        showPointLabels: true
-    });
-
-    @if ($hasAttChart)
-    renderSmoothLineChart('studentAttChart', @json($attChart['labels'] ?? []), @json($attChart['values'] ?? []), {
-        label: 'Kehadiran (%)',
-        color: '#0EA5E9',
-        max: 100,
-        fillTop: 'rgba(14, 165, 233, 0.18)',
-        fillBottom: 'rgba(14, 165, 233, 0)'
-    });
-    @endif
 </script>
 @endpush
 @endsection

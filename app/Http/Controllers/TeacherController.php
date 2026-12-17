@@ -17,29 +17,32 @@ class TeacherController extends Controller
         $teacher = $store->findUserById($sessionUser['id']) ?? $sessionUser;
 
         $activeTab = $request->query('tab', 'overview');
-        $tabAliases = ['grades' => 'classes', 'analytics' => 'verification'];
+        $tabAliases = ['grades' => 'classes', 'analytics' => 'verification', 'monitoring' => 'attendance'];
         $activeTab = $tabAliases[$activeTab] ?? $activeTab;
-        if (!in_array($activeTab, ['overview', 'verification', 'classes', 'monitoring'], true)) {
+        if (!in_array($activeTab, ['overview', 'verification', 'classes', 'attendance'], true)) {
             $activeTab = 'overview';
         }
         $classes = array_values(array_filter(
             $data['classes'],
-            fn ($c) => $c['teacher_id'] === $teacher['id'] || $teacher['id'] === 't_budi01'
+            fn ($c) => $c['teacher_id'] === $teacher['id']
         ));
-        if (empty($classes)) {
-            $classes = $data['classes'];
-        }
+        $myClassIds = array_column($classes, 'id');
+        $myAssignmentsRaw = array_values(array_filter(
+            $data['assignments'],
+            fn ($a) => in_array($a['class_id'], $myClassIds, true)
+        ));
+        $myAsgIds = array_column($myAssignmentsRaw, 'id');
 
         $usersById = [];
         foreach ($data['users'] as $u) {
             $usersById[$u['id']] = $u;
         }
         $classesById = [];
-        foreach ($data['classes'] as $c) {
+        foreach ($classes as $c) {
             $classesById[$c['id']] = $c;
         }
         $assignmentsById = [];
-        foreach ($data['assignments'] as $a) {
+        foreach ($myAssignmentsRaw as $a) {
             $assignmentsById[$a['id']] = $a;
         }
 
@@ -53,6 +56,11 @@ class TeacherController extends Controller
             $data['users'],
             fn ($u) => $u['role'] === 'student' && isset($studentIds[$u['id']])
         ));
+
+        $filterClass = $request->query('filter_class', 'all');
+        if ($filterClass !== 'all' && !isset($classesById[$filterClass])) {
+            $filterClass = 'all';
+        }
 
         // Analytics drill-down selection
         $selectedClassId = $request->query('class_id', $classes[0]['id'] ?? '');
@@ -137,16 +145,33 @@ class TeacherController extends Controller
                 'student_name' => $usersById[$r['student_id']]['name'] ?? 'Siswa',
                 'class_name' => $classesById[$r['class_id']]['name'] ?? '-',
                 'hours_remaining' => $hoursRemaining,
-                'created_human' => $created->diffForHumans(),
+                'created_human' => $created->locale('id')->diffForHumans(),
             ]);
-        }, $data['reports']);
+        }, array_values(array_filter($data['reports'], fn ($r) => in_array($r['class_id'] ?? '', $myClassIds, true))));
 
         usort($reports, function ($a, $b) {
             $order = ['pending' => 0, 'escalated' => 1, 'approved' => 2, 'cancelled' => 3];
-            return ($order[$a['status']] ?? 4) <=> ($order[$b['status']] ?? 4);
+            $cmp = ($order[$a['status']] ?? 4) <=> ($order[$b['status']] ?? 4);
+            if ($cmp !== 0) {
+                return $cmp;
+            }
+            if ($a['status'] === 'pending') {
+                // Pending paling mendesak (sisa waktu terkecil) di atas
+                $hCmp = ($a['hours_remaining'] ?? 999) <=> ($b['hours_remaining'] ?? 999);
+                if ($hCmp !== 0) {
+                    return $hCmp;
+                }
+            }
+            return strcmp($b['created_at'] ?? '', $a['created_at'] ?? '');
         });
 
-        $pendingReportsCount = count(array_filter($reports, fn ($r) => $r['status'] === 'pending'));
+        $reportCounts = [
+            'pending' => count(array_filter($reports, fn ($r) => $r['status'] === 'pending')),
+            'approved' => count(array_filter($reports, fn ($r) => $r['status'] === 'approved')),
+            'cancelled' => count(array_filter($reports, fn ($r) => $r['status'] === 'cancelled')),
+            'escalated' => count(array_filter($reports, fn ($r) => $r['status'] === 'escalated')),
+        ];
+        $pendingReportsCount = $reportCounts['pending'];
 
         $studentReports = $selectedStudent
             ? array_values(array_filter($reports, fn ($r) => $r['student_id'] === $selectedStudent['id']))
@@ -168,23 +193,24 @@ class TeacherController extends Controller
                 'student_name' => $usersById[$g['student_id']]['name'] ?? 'Siswa',
                 'assignment_title' => $asg['title'] ?? '-',
                 'kkm' => (int) ($asg['kkm'] ?? 75),
+                'class_id' => $cls['id'] ?? ($asg['class_id'] ?? ''),
                 'class_name' => $cls['name'] ?? '-',
             ]);
-        }, $data['grades']), fn ($g) => $g['graded_at'] ?? '');
+        }, array_values(array_filter($data['grades'], fn ($g) => in_array($g['assignment_id'] ?? '', $myAsgIds, true)))), fn ($g) => $g['graded_at'] ?? '');
 
         $attendance = $this->sortDesc(array_map(function ($a) use ($usersById, $classesById) {
             return array_merge($a, [
                 'student_name' => $usersById[$a['student_id']]['name'] ?? 'Siswa',
                 'class_name' => $classesById[$a['class_id']]['name'] ?? '-',
             ]);
-        }, $data['attendance']), fn ($a) => ($a['date'] ?? '').' '.($a['time'] ?? '00:00'));
+        }, array_values(array_filter($data['attendance'], fn ($a) => in_array($a['class_id'] ?? '', $myClassIds, true)))), fn ($a) => ($a['date'] ?? '').' '.($a['time'] ?? '00:00'));
 
         $participation = $this->sortDesc(array_map(function ($p) use ($usersById, $classesById) {
             return array_merge($p, [
                 'student_name' => $usersById[$p['student_id']]['name'] ?? 'Siswa',
                 'class_name' => $classesById[$p['class_id']]['name'] ?? '-',
             ]);
-        }, $data['participation'] ?? []), fn ($p) => $p['recorded_at'] ?? '');
+        }, array_values(array_filter($data['participation'] ?? [], fn ($p) => in_array($p['class_id'] ?? '', $myClassIds, true)))), fn ($p) => $p['recorded_at'] ?? '');
 
         $reflections = $this->sortDesc(array_map(function ($r) use ($usersById, $classesById) {
             return array_merge($r, [
@@ -192,14 +218,14 @@ class TeacherController extends Controller
                 'class_name' => $classesById[$r['class_id']]['name'] ?? '-',
                 'time_human' => Carbon::parse($r['created_at'])->locale('id')->diffForHumans(),
             ]);
-        }, $data['reflections']), fn ($r) => $r['created_at'] ?? '');
+        }, array_values(array_filter($data['reflections'], fn ($r) => in_array($r['class_id'] ?? '', $myClassIds, true)))), fn ($r) => $r['created_at'] ?? '');
 
         $submissions = $this->sortDesc(array_map(function ($s) use ($usersById, $assignmentsById) {
             return array_merge($s, [
                 'student_name' => $usersById[$s['student_id']]['name'] ?? 'Siswa',
                 'assignment_title' => $assignmentsById[$s['assignment_id']]['title'] ?? '-',
             ]);
-        }, $data['submissions'] ?? []), fn ($s) => $s['submitted_at'] ?? $s['updated_at'] ?? $s['created_at'] ?? '');
+        }, array_values(array_filter($data['submissions'] ?? [], fn ($s) => in_array($s['assignment_id'] ?? '', $myAsgIds, true)))), fn ($s) => $s['updated_at'] ?? $s['created_at'] ?? '');
 
         // Submission index & per-assignment completion stats
         $submittedMap = [];
@@ -227,7 +253,9 @@ class TeacherController extends Controller
                     $missingSubmissions[] = [
                         'student_id' => $sid,
                         'student_name' => $usersById[$sid]['name'] ?? 'Siswa',
+                        'class_id' => $a['class_id'],
                         'class_name' => $cls['name'] ?? '-',
+                        'assignment_id' => $a['id'],
                         'assignment_title' => $a['title'],
                         'due_date' => $a['due_date'] ?? '',
                         'status' => $st,
@@ -243,26 +271,49 @@ class TeacherController extends Controller
                 'total_students' => $totalSt,
                 'submit_percent' => $totalSt > 0 ? (int) round(($doneCount / $totalSt) * 100) : 0,
             ]);
-        }, $data['assignments']), fn ($a) => $a['due_date'] ?? '');
+        }, $myAssignmentsRaw), fn ($a) => $a['due_date'] ?? '');
 
         $missingSubmissions = $this->sortAsc($missingSubmissions, fn ($m) => $m['due_date'] ?? '');
+
+        // Scope KPI Beranda sesuai filter kelas cepat (all / cls_id)
+        $scopedClasses = $filterClass === 'all'
+            ? $classes
+            : array_values(array_filter($classes, fn ($c) => $c['id'] === $filterClass));
+        $scopedAssignments = $filterClass === 'all'
+            ? $assignments
+            : array_values(array_filter($assignments, fn ($a) => $a['class_id'] === $filterClass));
+        $scopedGrades = $filterClass === 'all'
+            ? $grades
+            : array_values(array_filter($grades, fn ($g) => ($g['class_id'] ?? '') === $filterClass));
+        $scopedAttendance = $filterClass === 'all'
+            ? $attendance
+            : array_values(array_filter($attendance, fn ($a) => ($a['class_id'] ?? '') === $filterClass));
+        $scopedMissing = $filterClass === 'all'
+            ? $missingSubmissions
+            : array_values(array_filter($missingSubmissions, fn ($m) => $m['class_id'] === $filterClass));
+
+        $scopedExpectedSubs = array_sum(array_column($scopedAssignments, 'total_students'));
+        $scopedCompletedSubs = array_sum(array_column($scopedAssignments, 'submitted_count'));
         $submissionStats = [
-            'completed' => $totalCompletedSubs,
-            'missing' => max(0, $totalExpectedSubs - $totalCompletedSubs),
-            'total' => $totalExpectedSubs,
-            'percent' => $totalExpectedSubs > 0 ? (int) round(($totalCompletedSubs / $totalExpectedSubs) * 100) : 0,
+            'completed' => $scopedCompletedSubs,
+            'missing' => max(0, $scopedExpectedSubs - $scopedCompletedSubs),
+            'total' => $scopedExpectedSubs,
+            'percent' => $scopedExpectedSubs > 0 ? (int) round(($scopedCompletedSubs / $scopedExpectedSubs) * 100) : 0,
             'missing_list' => $missingSubmissions,
+            'scoped_missing_count' => count($scopedMissing),
         ];
 
-        // Overall attendance rate
-        $attTotal = count($data['attendance']);
-        $attHadir = count(array_filter($data['attendance'], fn ($a) => ($a['status'] ?? '') === 'Hadir'));
+        // Scoped overall average & attendance rate
+        $scopedScores = array_column($scopedGrades, 'score');
+        $scopedAvg = count($scopedScores) > 0 ? round(array_sum($scopedScores) / count($scopedScores), 1) : 0;
+        $attTotal = count($scopedAttendance);
+        $attHadir = count(array_filter($scopedAttendance, fn ($a) => ($a['status'] ?? '') === 'Hadir'));
         $overallAttendanceRate = $attTotal > 0 ? (int) round(($attHadir / $attTotal) * 100) : 0;
 
-        // Semester 1 (Ganjil: Jul-Dec) vs Semester 2 (Genap: Jan-Jun) dynamic comparison
+        // Perkembangan Nilai Kelas (chronological, Ganjil vs Genap)
         $ganjilBuckets = [];
         $genapBuckets = [];
-        $chronoGrades = $this->sortAsc($grades, fn ($g) => $g['graded_at'] ?? '');
+        $chronoGrades = $this->sortAsc($scopedGrades, fn ($g) => $g['graded_at'] ?? '');
         foreach ($chronoGrades as $g) {
             $month = !empty($g['graded_at']) ? (int) Carbon::parse($g['graded_at'])->format('n') : 7;
             $asgLabel = Str::limit($g['assignment_title'], 16);
@@ -315,7 +366,7 @@ class TeacherController extends Controller
             }
         }
         $riskHeatmap = [];
-        foreach ($classes as $cls) {
+        foreach ($scopedClasses as $cls) {
             foreach ($cls['student_ids'] as $sid) {
                 if (!isset($usersById[$sid])) continue;
                 $r = $store->evaluateStudentRisk($data, $sid, $cls['id']);
@@ -349,6 +400,7 @@ class TeacherController extends Controller
             'todayLabel' => $todayLabel,
             'teacher' => $teacher,
             'activeTab' => $activeTab,
+            'filterClass' => $filterClass,
             'classes' => $classes,
             'classSummaries' => $classSummaries,
             'students' => $students,
@@ -361,6 +413,7 @@ class TeacherController extends Controller
             'drillAttChart' => $drillAttChart,
             'studentReports' => $studentReports,
             'allReports' => $reports,
+            'reportCounts' => $reportCounts,
             'assignments' => $assignments,
             'grades' => $grades,
             'attendance' => $attendance,
@@ -374,7 +427,7 @@ class TeacherController extends Controller
             'metrics' => [
                 'total_classes' => count($classes),
                 'total_students' => count($students),
-                'overall_avg' => $overallAvg,
+                'overall_avg' => $scopedAvg,
                 'attendance_rate' => $overallAttendanceRate,
                 'pending_reports' => $pendingReportsCount,
                 'high_risk_count' => $highRiskCount,
@@ -550,7 +603,7 @@ class TeacherController extends Controller
 
         $store->write($data);
 
-        return redirect()->route('teacher.dashboard', ['tab' => 'grades'])
+        return redirect()->route('teacher.dashboard', ['tab' => 'classes'])
             ->with('success', 'Nilai siswa disimpan.' . $extraMsg);
     }
 
@@ -588,7 +641,7 @@ class TeacherController extends Controller
 
         $store->write($data);
 
-        return redirect()->route('teacher.dashboard', ['tab' => 'monitoring'])
+        return redirect()->route('teacher.dashboard', ['tab' => 'attendance'])
             ->with('success', 'Data kehadiran dan partisipasi siswa berhasil diperbarui.');
     }
 
@@ -666,7 +719,7 @@ class TeacherController extends Controller
 
         $store->write($data);
 
-        return redirect()->route('teacher.dashboard', ['tab' => 'grades'])
+        return redirect()->route('teacher.dashboard', ['tab' => 'classes'])
             ->with('success', "Berhasil mengimpor {$imported} baris data dari CSV.");
     }
 

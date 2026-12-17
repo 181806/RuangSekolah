@@ -16,9 +16,11 @@ class ParentController extends Controller
         $sessionUser = $request->session()->get('rs_user');
         $parent = $store->findUserById($sessionUser['id']) ?? $sessionUser;
 
-        $activeTab = $request->query('tab', 'home');
-        if (!in_array($activeTab, ['home', 'reports', 'academic'], true)) {
-            $activeTab = 'home';
+        $activeTab = $request->query('tab', 'summary');
+        $tabAliases = ['home' => 'summary', 'academic' => 'records'];
+        $activeTab = $tabAliases[$activeTab] ?? $activeTab;
+        if (!in_array($activeTab, ['summary', 'reports', 'records'], true)) {
+            $activeTab = 'summary';
         }
         $highlightReportId = $request->query('report_id');
 
@@ -40,12 +42,34 @@ class ParentController extends Controller
             $activeChild = $children[0];
         }
 
+        $usersById = [];
+        foreach ($data['users'] as $u) {
+            $usersById[$u['id']] = $u;
+        }
+        $shortTeacher = function (?string $fullName): string {
+            if (!$fullName) return 'Guru';
+            $clean = trim(preg_replace('/,.*/', '', $fullName));
+            $parts = preg_split('/\s+/', $clean);
+            $first = $parts[0] ?? 'Guru';
+            $female = ['Sari', 'Rina', 'Ratna', 'Dewi', 'Nadia', 'Alya', 'Citra', 'Maya', 'Intan', 'Putri', 'Siti', 'Ani', 'Winda', 'Hana'];
+            $prefix = in_array($first, $female, true) ? 'Bu' : 'Pak';
+            return "{$prefix} {$first}";
+        };
+
         $classesById = [];
         foreach ($data['classes'] as $c) {
-            $classesById[$c['id']] = $c;
+            $tName = $usersById[$c['teacher_id']]['name'] ?? 'Guru';
+            $classesById[$c['id']] = array_merge($c, [
+                'teacher_name' => $tName,
+                'teacher_short' => $shortTeacher($tName),
+            ]);
         }
 
+        $school = $data['school'] ?? ['name' => 'SMK 1', 'kkm_default' => 75];
+        $kkm = (int) ($school['kkm_default'] ?? 75);
+
         $childClasses = [];
+        $subjectCards = [];
         $childGrades = [];
         $childAssignments = [];
         $childAttendance = [];
@@ -53,14 +77,25 @@ class ParentController extends Controller
         $unreadPriorityReport = null;
         $dynamicNudges = [];
         $risk = null;
-        $gradeChart = ['labels' => [], 'scores' => [], 'kkm' => 75];
+        $gradeChart = ['labels' => [], 'scores' => [], 'kkm' => $kkm];
         $attChart = ['labels' => [], 'values' => []];
 
         if ($activeChild) {
             $cid = $activeChild['id'];
-            $childClasses = $store->getStudentClasses($data, $cid);
+            $childClasses = array_map(
+                fn ($c) => $classesById[$c['id']] ?? $c,
+                $store->getStudentClasses($data, $cid)
+            );
             $classIds = array_column($childClasses, 'id');
-            $childGrades = $this->sortDesc($store->getStudentGrades($data, $cid), fn ($g) => $g['graded_at'] ?? '');
+            $childGrades = $this->sortDesc(array_map(function ($g) use ($classesById, $kkm) {
+                $cls = $classesById[$g['class_id'] ?? ''] ?? null;
+                return array_merge($g, [
+                    'class_name' => $cls['name'] ?? ($g['class_name'] ?? '-'),
+                    'subject' => $cls['subject'] ?? ($g['subject'] ?? 'Umum'),
+                    'teacher_name' => $cls['teacher_name'] ?? 'Guru',
+                    'kkm' => (int) ($g['kkm'] ?? $kkm),
+                ]);
+            }, $store->getStudentGrades($data, $cid)), fn ($g) => $g['graded_at'] ?? '');
             $risk = $store->evaluateStudentRisk($data, $cid);
 
             $subsByAsg = [];
@@ -83,21 +118,50 @@ class ParentController extends Controller
             }, array_filter($data['assignments'], fn ($a) => in_array($a['class_id'], $classIds, true))), fn ($a) => $a['due_date'] ?? '');
 
             $childAttendance = $this->sortDesc(array_map(function ($att) use ($classesById) {
+                $cls = $classesById[$att['class_id'] ?? ''] ?? null;
                 return array_merge($att, [
-                    'class_name' => $classesById[$att['class_id']]['name'] ?? '-',
+                    'class_name' => $cls['name'] ?? '-',
+                    'subject' => $cls['subject'] ?? 'Umum',
                 ]);
             }, array_filter($data['attendance'], fn ($a) => $a['student_id'] === $cid)), fn ($a) => ($a['date'] ?? '').' '.($a['time'] ?? '00:00'));
 
             $visibleStatuses = ['approved', 'escalated'];
             $childReports = $this->sortDesc(array_map(function ($r) use ($classesById) {
+                $cls = $classesById[$r['class_id'] ?? ''] ?? null;
+                $ts = $r['verified_at'] ?? $r['escalated_at'] ?? $r['created_at'];
                 return array_merge($r, [
-                    'class_name' => $classesById[$r['class_id']]['name'] ?? '-',
-                    'time_human' => Carbon::parse($r['verified_at'] ?? $r['escalated_at'] ?? $r['created_at'])->locale('id')->diffForHumans(),
+                    'class_name' => $cls['name'] ?? '-',
+                    'subject' => $cls['subject'] ?? 'Umum',
+                    'teacher_name' => $cls['teacher_name'] ?? 'Guru',
+                    'effective_at' => $ts,
+                    'time_human' => Carbon::parse($ts)->locale('id')->diffForHumans(),
                 ]);
             }, array_filter(
                 $data['reports'],
                 fn ($r) => $r['student_id'] === $cid && in_array($r['status'], $visibleStatuses, true)
             )), fn ($r) => $r['verified_at'] ?? $r['escalated_at'] ?? $r['created_at'] ?? '');
+
+            // Ringkasan 5 Mata Pelajaran Anak
+            foreach ($childClasses as $cls) {
+                $subj = $cls['subject'] ?? 'Umum';
+                $clsGrades = array_values(array_filter($childGrades, fn ($g) => ($g['class_id'] ?? '') === $cls['id']));
+                $avg = count($clsGrades) > 0 ? round(array_sum(array_column($clsGrades, 'score')) / count($clsGrades), 1) : null;
+                $pendingTasks = count(array_filter($childAssignments, fn ($a) => $a['class_id'] === $cls['id'] && $a['progress_status'] !== 'Selesai'));
+                $status = 'netral';
+                if ($avg !== null) {
+                    $status = $avg >= $kkm ? 'aman' : ($avg >= ($kkm - 5) ? 'pantau' : 'risiko');
+                }
+                $subjectCards[] = [
+                    'class_id' => $cls['id'],
+                    'class_name' => $cls['name'],
+                    'subject' => $subj,
+                    'teacher_name' => $cls['teacher_name'] ?? 'Guru',
+                    'teacher_short' => $cls['teacher_short'] ?? 'Guru',
+                    'avg_score' => $avg,
+                    'pending_tasks' => $pendingTasks,
+                    'status' => $status,
+                ];
+            }
 
             // Priority unread message for top of Home
             foreach ($childReports as $rep) {
@@ -144,7 +208,7 @@ class ParentController extends Controller
             'label' => $attScopeLabel,
         ];
 
-        $school = $data['school'] ?? ['name' => 'SMK 1', 'kkm_default' => 75];
+        $selectedChildClassName = !empty($childClasses[0]['name']) ? $childClasses[0]['name'] : 'Belum ada kelas';
         $todayLabel = $now->copy()->locale('id')->translatedFormat('d F Y');
 
         return view('parent.dashboard', [
@@ -155,7 +219,10 @@ class ParentController extends Controller
             'highlightReportId' => $highlightReportId,
             'children' => $children,
             'activeChild' => $activeChild,
+            'selectedChild' => $activeChild,
+            'selectedChildClassName' => $selectedChildClassName,
             'classes' => $childClasses,
+            'subjectCards' => $subjectCards,
             'grades' => $childGrades,
             'assignments' => $childAssignments,
             'attendance' => $childAttendance,
