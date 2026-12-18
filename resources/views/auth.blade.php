@@ -17,14 +17,15 @@
 @endphp
 <div class="min-h-screen grid lg:grid-cols-2 bg-white">
     {{-- Visual panel --}}
-    <aside class="relative hidden lg:block">
+   {{-- Visual panel --}}
+    <aside class="relative hidden lg:block overflow-hidden">
         <img src="{{ asset('images/collab-school.jpg') }}" alt="Suasana belajar di sekolah" class="absolute inset-0 w-full h-full object-cover">
-        <div class="absolute inset-0 bg-gradient-to-t from-[#0D3F69]/92 via-[#1769AA]/60 to-[#0EA5E9]/20"></div>
-        <div class="relative h-full flex flex-col justify-end p-12 xl:p-16 text-white">
-            <span class="inline-flex w-fit items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur border border-white/25 text-xs font-semibold">
+        <div class="absolute inset-0 bg-gradient-to-t from-[#0A2540]/95 via-[#0D3F69]/55 to-transparent"></div>
+        <div class="relative z-10 h-full flex flex-col justify-end p-12 xl:p-16 text-white">
+            <span class="inline-flex w-fit items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md border border-white/25 text-xs font-semibold">
                 <span class="w-1.5 h-1.5 rounded-full bg-amber-300"></span> Teacher Hub · Student Hub · Parent Hub
             </span>
-            <p class="font-display text-3xl xl:text-4xl font-bold leading-tight mt-5 max-w-md">Guru, siswa, dan orang tua terhubung dalam satu ruang.</p>
+            <p class="font-display text-3xl xl:text-4xl font-bold leading-tight mt-5 max-w-md drop-shadow-sm">Guru, siswa, dan orang tua terhubung dalam satu ruang.</p>
             <p class="text-sm text-blue-100 mt-3 max-w-md">Gunakan alamat <strong class="text-white">@gmail.com</strong> dengan kata sandi minimal 8 karakter.</p>
         </div>
     </aside>
