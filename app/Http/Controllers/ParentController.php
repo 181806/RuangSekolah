@@ -125,7 +125,7 @@ class ParentController extends Controller
                 ]);
             }, array_filter($data['attendance'], fn ($a) => $a['student_id'] === $cid)), fn ($a) => ($a['date'] ?? '').' '.($a['time'] ?? '00:00'));
 
-            $visibleStatuses = ['approved', 'escalated'];
+            $visibleStatuses = ['approved', 'adjusted', 'escalated'];
             $childReports = $this->sortDesc(array_map(function ($r) use ($classesById) {
                 $cls = $classesById[$r['class_id'] ?? ''] ?? null;
                 $ts = $r['verified_at'] ?? $r['escalated_at'] ?? $r['created_at'];
@@ -178,6 +178,20 @@ class ParentController extends Controller
                     }
                 }
             }
+
+            // Statistik non-risiko; risk_level HANYA boleh dibaca dari laporan visible (approved/adjusted/escalated)
+            $avgScoreNonRisk = count($childGrades) > 0
+                ? round(array_sum(array_column($childGrades, 'score')) / count($childGrades), 1)
+                : 0;
+            $attHadirAll = count(array_filter($childAttendance, fn ($a) => ($a['status'] ?? '') === 'Hadir'));
+            $attRateNonRisk = count($childAttendance) > 0 ? round(($attHadirAll / count($childAttendance)) * 100, 1) : 0;
+            $latestVisibleReport = $childReports[0] ?? null;
+            $risk = [
+                'avg_score' => $avgScoreNonRisk,
+                'attendance_rate' => $attRateNonRisk,
+                'risk_level' => $latestVisibleReport['risk_level'] ?? null,
+                'source_report_status' => $latestVisibleReport['status'] ?? null,
+            ];
 
             $dynamicNudges = $store->buildDynamicParentNudges($data, $cid, $childReports);
 

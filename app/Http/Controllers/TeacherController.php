@@ -150,7 +150,7 @@ class TeacherController extends Controller
         }, array_values(array_filter($data['reports'], fn ($r) => in_array($r['class_id'] ?? '', $myClassIds, true))));
 
         usort($reports, function ($a, $b) {
-            $order = ['pending' => 0, 'escalated' => 1, 'approved' => 2, 'cancelled' => 3];
+            $order = ['pending' => 0, 'escalated' => 1, 'approved' => 2, 'adjusted' => 2, 'cancelled' => 3];
             $cmp = ($order[$a['status']] ?? 4) <=> ($order[$b['status']] ?? 4);
             if ($cmp !== 0) {
                 return $cmp;
@@ -167,7 +167,7 @@ class TeacherController extends Controller
 
         $reportCounts = [
             'pending' => count(array_filter($reports, fn ($r) => $r['status'] === 'pending')),
-            'approved' => count(array_filter($reports, fn ($r) => $r['status'] === 'approved')),
+            'approved' => count(array_filter($reports, fn ($r) => in_array($r['status'], ['approved', 'adjusted'], true))),
             'cancelled' => count(array_filter($reports, fn ($r) => $r['status'] === 'cancelled')),
             'escalated' => count(array_filter($reports, fn ($r) => $r['status'] === 'escalated')),
         ];
@@ -377,6 +377,10 @@ class TeacherController extends Controller
                     'class_id' => $cls['id'],
                     'class_name' => $cls['name'],
                     'risk_level' => $r['risk_level'],
+                    'insufficient_data' => (bool) ($r['insufficient_data'] ?? false),
+                    'risk_score' => $r['score'] ?? null,
+                    'risk_method' => $r['method'] ?? 'Fuzzy Mamdani',
+                    'recommendation' => $r['recommendation'] ?? '',
                     'avg_score' => $r['avg_score'],
                     'attendance_rate' => $r['attendance_rate'],
                     'hours_remaining' => $rep['hours_remaining'] ?? null,
@@ -384,20 +388,22 @@ class TeacherController extends Controller
                 ];
             }
         }
-        $riskOrder = ['Tinggi' => 0, 'Sedang' => 1, 'Rendah' => 2];
-        $priorityStudents = array_values(array_filter($riskHeatmap, fn ($h) => $h['risk_level'] !== 'Rendah'));
+        $riskOrder = ['Tinggi' => 0, 'Sedang' => 1, 'Rendah' => 2, 'Data belum cukup' => 3];
+        $priorityStudents = array_values(array_filter($riskHeatmap, fn ($h) => in_array($h['risk_level'], ['Tinggi', 'Sedang'], true)));
         usort($priorityStudents, function ($a, $b) use ($riskOrder) {
             $cmp = ($riskOrder[$a['risk_level']] ?? 3) <=> ($riskOrder[$b['risk_level']] ?? 3);
-            return $cmp !== 0 ? $cmp : ($a['avg_score'] <=> $b['avg_score']);
+            return $cmp !== 0 ? $cmp : (($a['avg_score'] ?? 999) <=> ($b['avg_score'] ?? 999));
         });
         $priorityStudents = array_slice($priorityStudents, 0, 3);
 
         $school = $data['school'] ?? ['name' => 'SMK 1', 'kkm_default' => 75];
         $todayLabel = $now->copy()->locale('id')->translatedFormat('d F Y');
+        $riskModelBadge = $store->getRiskModelBadgeData($data);
 
         return view('teacher.dashboard', [
             'school' => $school,
             'todayLabel' => $todayLabel,
+            'riskModelBadge' => $riskModelBadge,
             'teacher' => $teacher,
             'activeTab' => $activeTab,
             'filterClass' => $filterClass,
@@ -516,6 +522,7 @@ class TeacherController extends Controller
             'type' => ['required', 'in:Tugas,Kuis,Praktikum,Ujian'],
             'due_date' => ['required', 'date'],
             'kkm' => ['required', 'integer', 'min:50', 'max:100'],
+            'weight' => ['nullable', 'integer', 'min:1', 'max:5'],
             'description' => ['nullable', 'string', 'max:300'],
         ]);
 
@@ -527,6 +534,7 @@ class TeacherController extends Controller
             'type' => $validated['type'],
             'due_date' => $validated['due_date'],
             'kkm' => (int) $validated['kkm'],
+            'weight' => (int) ($validated['weight'] ?? 3),
             'description' => trim($validated['description'] ?? 'Kerjakan sesuai panduan kelas.'),
             'created_at' => Carbon::now()->toIso8601String(),
         ];
@@ -587,16 +595,20 @@ class TeacherController extends Controller
             $student = $store->findUserById($validated['student_id']);
             $sName = $student['name'] ?? 'Siswa';
             $risk = $store->evaluateStudentRisk($data, $validated['student_id'], $assignment['class_id']);
+            $riskLabel = in_array($risk['risk_level'] ?? '', ['Rendah', 'Sedang', 'Tinggi'], true) ? $risk['risk_level'] : 'Sedang';
+            $attTxt = $risk['attendance_rate'] !== null ? "{$risk['attendance_rate']}%" : 'belum tercatat';
+            $partTxt = $risk['participation_score'] !== null ? (string) $risk['participation_score'] : 'belum tercatat';
             $store->createAnalysisReport(
                 $data,
                 $validated['student_id'],
                 $assignment['class_id'],
                 "Perhatian Khusus: {$assignment['title']} ({$validated['score']}/{$kkm})",
-                "{$sName} memperoleh nilai {$validated['score']} pada {$assignment['title']} (di bawah KKM {$kkm}). Tingkat risiko saat ini: {$risk['risk_level']}.",
-                "Lakukan sesi latihan terfokus 30 menit pada materi {$assignment['title']} dan pantau pengerjaan tugas berikutnya.",
+                "{$sName} memperoleh nilai {$validated['score']} pada {$assignment['title']} (di bawah KKM {$kkm}). Tingkat risiko sistem ({$risk['method']}): {$risk['risk_level']}.",
+                $risk['recommendation'] ?: "Lakukan sesi latihan terfokus 30 menit pada materi {$assignment['title']} dan pantau pengerjaan tugas berikutnya.",
                 "Meningkatkan penguasaan materi {$assignment['title']} hingga melampaui KKM {$kkm}.",
-                "Kehadiran tercatat {$risk['attendance_rate']}% dengan partisipasi {$risk['participation_score']}.",
-                $risk['risk_level']
+                "Kehadiran tercatat {$attTxt} dengan partisipasi {$partTxt}.",
+                $riskLabel,
+                $risk
             );
             $extraMsg = ' Draf analisis risiko masuk ke antrean Verifikasi Risiko.';
         }
@@ -773,7 +785,9 @@ class TeacherController extends Controller
     {
         $validated = $request->validate([
             'action' => ['required', 'in:approve,adjust,cancel'],
-            'teacher_note' => ['nullable', 'string', 'max:400'],
+            'final_risk_level' => ['required_if:action,adjust', 'nullable', 'in:Rendah,Sedang,Tinggi'],
+            'override_risk_level' => ['nullable', 'in:Rendah,Sedang,Tinggi'],
+            'teacher_note' => ['required_if:action,adjust', 'nullable', 'string', 'max:400'],
             'action_steps' => ['nullable', 'string', 'max:400'],
         ]);
 
@@ -785,29 +799,82 @@ class TeacherController extends Controller
             if ($r['id'] !== $reportId) {
                 continue;
             }
+
+            // Ambil fitur nyata (dari snapshot laporan atau evaluasi live; tidak pernah mengarang angka)
+            $snap = $r['input_snapshot'] ?? null;
+            if (!is_array($snap) || !isset($snap['avg_score'], $snap['attendance_rate'], $snap['participation_score'])) {
+                $live = $store->evaluateStudentRisk($data, $r['student_id'], $r['class_id'] ?? null);
+                $snap = [
+                    'avg_score' => $live['avg_score'],
+                    'attendance_rate' => $live['attendance_rate'],
+                    'participation_score' => $live['participation_score'],
+                ];
+            }
+            $hasCompleteFeatures = $snap['avg_score'] !== null
+                && $snap['attendance_rate'] !== null
+                && $snap['participation_score'] !== null;
+
             if ($validated['action'] === 'approve') {
+                $systemRisk = $r['system_risk_level'] ?? $r['risk_level'] ?? 'Sedang';
                 $r['status'] = 'approved';
                 $r['status_label'] = 'Terverifikasi Guru';
                 $r['verified_at'] = $now;
                 if (!empty($validated['teacher_note'])) {
                     $r['teacher_note'] = trim($validated['teacher_note']);
                 }
+                if ($hasCompleteFeatures) {
+                    $store->upsertLabeledTrainingSample(
+                        $data,
+                        $r['id'],
+                        (float) $snap['avg_score'],
+                        (float) $snap['attendance_rate'],
+                        (float) $snap['participation_score'],
+                        $systemRisk,
+                        'approve'
+                    );
+                }
                 $msg = 'Laporan disetujui dengan label Terverifikasi Guru dan diteruskan ke Orang Tua serta Siswa.';
             } elseif ($validated['action'] === 'adjust') {
-                $r['status'] = 'approved';
-                $r['status_label'] = 'Terverifikasi Guru';
+                $finalRisk = $validated['final_risk_level'];
+                $r['status'] = 'adjusted';
+                $r['status_label'] = 'Terverifikasi Guru (Disesuaikan)';
+                $r['risk_level'] = $finalRisk;
                 $r['verified_at'] = $now;
                 if (!empty($validated['action_steps'])) {
                     $r['action_steps'] = trim($validated['action_steps']);
                 }
-                $r['teacher_note'] = trim($validated['teacher_note'] ?? 'Telah disesuaikan oleh guru pengampu.');
-                $msg = 'Penyesuaian guru disimpan dengan label Terverifikasi Guru dan diteruskan ke Orang Tua serta Siswa.';
+                $r['teacher_note'] = trim((string) $validated['teacher_note']);
+                if ($hasCompleteFeatures) {
+                    $store->upsertLabeledTrainingSample(
+                        $data,
+                        $r['id'],
+                        (float) $snap['avg_score'],
+                        (float) $snap['attendance_rate'],
+                        (float) $snap['participation_score'],
+                        $finalRisk,
+                        'adjust'
+                    );
+                }
+                $msg = "Penyesuaian guru (Risiko {$finalRisk}) disimpan dengan label Terverifikasi Guru dan diteruskan ke Orang Tua serta Siswa.";
             } elseif ($validated['action'] === 'cancel') {
                 $r['status'] = 'cancelled';
                 $r['status_label'] = 'Dibatalkan (Evaluasi Ulang)';
                 $r['reanalyze_requested'] = true;
                 $r['teacher_note'] = trim($validated['teacher_note'] ?? 'Dibatalkan guru dan dikembalikan untuk evaluasi ulang.');
-                $msg = 'Laporan dibatalkan, tidak diteruskan ke Orang Tua maupun Siswa, dan ditandai untuk evaluasi ulang.';
+                if (!empty($validated['override_risk_level']) && $hasCompleteFeatures) {
+                    $store->upsertLabeledTrainingSample(
+                        $data,
+                        $r['id'],
+                        (float) $snap['avg_score'],
+                        (float) $snap['attendance_rate'],
+                        (float) $snap['participation_score'],
+                        $validated['override_risk_level'],
+                        'cancel_override'
+                    );
+                    $msg = "Laporan dibatalkan (tidak diteruskan) dan label pengganti ({$validated['override_risk_level']}) disimpan ke data latih.";
+                } else {
+                    $msg = 'Laporan dibatalkan, tidak diteruskan ke Orang Tua maupun Siswa, dan ditandai untuk evaluasi ulang.';
+                }
             }
             break;
         }

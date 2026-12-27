@@ -118,8 +118,8 @@ class StudentController extends Controller
             ]);
         }, array_filter($data['reflections'], fn ($r) => $r['student_id'] === $student['id'])), fn ($r) => $r['created_at'] ?? '');
 
-        // Teacher-Verified or Auto-Escalated Reports forwarded to Student Hub
-        $visibleStatuses = ['approved', 'escalated'];
+        // Teacher-Verified (approved / adjusted) or Auto-Escalated Reports forwarded to Student Hub
+        $visibleStatuses = ['approved', 'adjusted', 'escalated'];
         $reports = $this->sortDesc(array_map(function ($r) use ($classesById) {
             return array_merge($r, [
                 'class_name' => $classesById[$r['class_id']]['name'] ?? '-',
@@ -193,22 +193,19 @@ class StudentController extends Controller
             'percent' => $actTotal > 0 ? (int) round(($actDone / $actTotal) * 100) : 0,
         ];
 
-        // Rekomendasi belajar prioritas (utamakan mapel terendah di bawah KKM)
+        // Rekomendasi belajar prioritas berbasis peringkat SAW tertinggi
         $recommendedTask = null;
-        $belowKkm = array_values(array_filter($subjectCards, fn ($sc) => $sc['avg_score'] !== null && $sc['avg_score'] < $kkm));
-        usort($belowKkm, fn ($a, $b) => $a['avg_score'] <=> $b['avg_score']);
-        if (!empty($belowKkm)) {
-            $lowest = $belowKkm[0];
-            $recommendedTask = [
-                'title' => "Fokus {$lowest['subject']} (30 menit)",
-                'reason' => "Rata-rata {$lowest['avg_score']} (di bawah KKM {$kkm}). Jadwalkan latihan terarah hari ini.",
-                'slot' => '18.30 - 19.00',
-                'subject' => $lowest['subject'],
-                'priority' => $lowest['status'] === 'risiko' ? 'Tinggi' : 'Sedang',
-            ];
-        } elseif (!empty($smartSchedule['priority'][0])) {
+        if (!empty($smartSchedule['priority'][0])) {
             $p0 = $smartSchedule['priority'][0];
-            $recommendedTask = array_merge($p0, ['subject' => $p0['subject'] ?? ($classes[0]['subject'] ?? 'Umum')]);
+            $recommendedTask = [
+                'title' => $p0['title'],
+                'reason' => ($p0['saw_label'] ?? '') . ' · ' . ($p0['reason'] ?? ''),
+                'slot' => $p0['slot'] ?? '18.30 - 19.15',
+                'subject' => $p0['subject'] ?? ($classes[0]['subject'] ?? 'Umum'),
+                'priority' => $p0['priority'] ?? 'Tinggi',
+                'saw_score' => $p0['saw_score'] ?? null,
+                'saw_label' => $p0['saw_label'] ?? null,
+            ];
         } elseif (!empty($reports[0])) {
             $recommendedTask = [
                 'title' => $reports[0]['title'],
@@ -218,6 +215,19 @@ class StudentController extends Controller
                 'priority' => $reports[0]['risk_level'] ?? 'Sedang',
             ];
         }
+
+        // Statistik non-risiko siswa; risk_level HANYA dari laporan visible (approved/adjusted/escalated)
+        $avgScoreNonRisk = count($grades) > 0
+            ? round(array_sum(array_column($grades, 'score')) / count($grades), 1)
+            : 0;
+        $attPresentCount = count(array_filter($attendance, fn ($a) => ($a['status'] ?? '') === 'Hadir'));
+        $attRateNonRisk = count($attendance) > 0 ? round(($attPresentCount / count($attendance)) * 100, 1) : 0;
+        $visibleRiskLevel = $reports[0]['risk_level'] ?? null;
+        $studentVisibleRisk = [
+            'avg_score' => $avgScoreNonRisk,
+            'attendance_rate' => $attRateNonRisk,
+            'risk_level' => $visibleRiskLevel,
+        ];
 
         $todayLabel = Carbon::now()->locale('id')->translatedFormat('d F Y');
         $primaryClass = $classes[0] ?? null;
@@ -246,11 +256,11 @@ class StudentController extends Controller
             'activities' => $activities,
             'activityStats' => $activityStats,
             'recommendedTask' => $recommendedTask,
-            'risk' => $risk,
+            'risk' => $studentVisibleRisk,
             'metrics' => [
                 'total_classes' => count($classes),
-                'avg_score' => $risk['avg_score'],
-                'attendance_rate' => $risk['attendance_rate'],
+                'avg_score' => $avgScoreNonRisk,
+                'attendance_rate' => $attRateNonRisk,
                 'completed_tasks' => $completedTasks,
                 'total_tasks' => $totalTasks,
                 'task_percent' => $taskPercent,
@@ -334,8 +344,17 @@ class StudentController extends Controller
     {
         $validated = $request->validate([
             'status' => ['required', 'in:Belum Mulai,Dikerjakan,Selesai'],
+            'progress' => ['nullable', 'integer', 'min:0', 'max:100'],
             'note' => ['nullable', 'string', 'max:300'],
         ]);
+
+        $numericProgress = isset($validated['progress'])
+            ? (int) $validated['progress']
+            : match ($validated['status']) {
+                'Selesai' => 100,
+                'Dikerjakan' => 50,
+                default => 0,
+            };
 
         $data = $store->read();
         $studentId = $request->session()->get('rs_user')['id'];
@@ -345,6 +364,7 @@ class StudentController extends Controller
         foreach ($data['submissions'] as &$sub) {
             if ($sub['assignment_id'] === $assignmentId && $sub['student_id'] === $studentId) {
                 $sub['status'] = $validated['status'];
+                $sub['progress'] = $numericProgress;
                 if (!empty($validated['note'])) {
                     $sub['note'] = trim($validated['note']);
                 }
@@ -361,6 +381,7 @@ class StudentController extends Controller
                 'assignment_id' => $assignmentId,
                 'student_id' => $studentId,
                 'status' => $validated['status'],
+                'progress' => $numericProgress,
                 'note' => trim($validated['note'] ?? 'Pembaruan progres belajar.'),
                 'updated_at' => Carbon::now()->toIso8601String(),
             ];

@@ -603,11 +603,22 @@
                                 <div class="rs-label">Saran Prioritas</div>
                                 <div class="space-y-2">
                                     @foreach ($suggestedSlots as $pt)
-                                        @php $ptSubject = $pt['subject'] ?? ''; @endphp
+                                        @php
+                                            $ptSubject = $pt['subject'] ?? '';
+                                            $ptPrio = $pt['priority'] ?? 'Sedang';
+                                            $ptBadge = match ($ptPrio) {
+                                                'Tinggi' => 'rs-badge-danger',
+                                                'Sedang' => 'rs-badge-warning',
+                                                default => 'rs-badge-info',
+                                            };
+                                        @endphp
                                         <div class="rounded-2xl border border-dashed border-[#BFDBFE] bg-[#EAF4FF]/35 px-3.5 py-2.5 flex items-center justify-between gap-3">
                                             <div class="min-w-0">
                                                 <div class="flex items-center gap-2 flex-wrap">
-                                                    <span class="rs-badge rs-badge-info text-[10px]">Saran</span>
+                                                    <span class="rs-badge {{ $ptBadge }} text-[10px]">Prioritas {{ $ptPrio }}</span>
+                                                    @if (!empty($pt['saw_label']))
+                                                        <span class="rounded-full bg-white border border-blue-200 px-2 py-0.5 text-[10px] font-semibold text-[#1769AA] num">{{ $pt['saw_label'] }}</span>
+                                                    @endif
                                                     <span class="num text-xs text-slate-500 truncate">{{ $pt['slot'] ?? 'Fleksibel' }}</span>
                                                 </div>
                                                 <div class="text-sm font-semibold text-slate-900 mt-0.5 truncate" title="{{ $pt['title'] }}">{{ $pt['title'] }}</div>
@@ -928,8 +939,9 @@
                                                 <span class="num text-xs text-slate-400">{{ $rep['time_human'] }}</span>
                                             @endif
                                         </div>
-                                        <span class="rs-badge rounded-full {{ $approved ? 'rs-badge-success' : 'rs-badge-danger' }}">
-                                            {{ $approved ? 'Terverifikasi Guru' : 'Belum Diverifikasi Guru' }}
+                                        @php $isVerifiedRep = in_array($rep['status'] ?? '', ['approved', 'adjusted'], true); @endphp
+                                        <span class="rs-badge rounded-full {{ $isVerifiedRep ? 'rs-badge-success' : 'rs-badge-danger' }}">
+                                            {{ ($rep['status'] ?? '') === 'adjusted' ? 'Terverifikasi Guru (Disesuaikan)' : ($isVerifiedRep ? 'Terverifikasi Guru' : 'Belum Diverifikasi Guru') }}
                                         </span>
                                     </div>
 

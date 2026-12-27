@@ -8,10 +8,17 @@ use Illuminate\Support\Str;
 class RuangSekolahStore
 {
     private string $filePath;
+    private RiskAnalyticsService $analytics;
 
-    public function __construct()
+    public function __construct(?RiskAnalyticsService $analytics = null, ?string $filePath = null)
     {
-        $this->filePath = storage_path('app/ruangsekolah_smk1_data.json');
+        $this->analytics = $analytics ?? new RiskAnalyticsService();
+        $this->filePath = $filePath ?? storage_path('app/ruangsekolah_smk1_data.json');
+    }
+
+    public function getRiskAnalytics(): RiskAnalyticsService
+    {
+        return $this->analytics;
     }
 
     public function read(): array
@@ -172,7 +179,8 @@ class RuangSekolahStore
     }
 
     /**
-     * AI Analytics Engine: Evaluates academic risk from Grades (50%), Attendance (25%), and Participation (25%).
+     * AI Analytics Engine: Evaluates academic risk via RiskAnalyticsService (Fuzzy Mamdani / Random Forest).
+     * Never invents default numbers when any of the 3 required inputs is missing.
      */
     public function evaluateStudentRisk(array $data, string $studentId, ?string $classId = null): array
     {
@@ -182,42 +190,87 @@ class RuangSekolahStore
         }
         $avgScore = count($grades) > 0
             ? round(array_sum(array_column($grades, 'score')) / count($grades), 1)
-            : 80.0;
+            : null;
 
-        $attendanceRows = array_values(array_filter($data['attendance'], function ($a) use ($studentId, $classId) {
-            return $a['student_id'] === $studentId && (!$classId || $a['class_id'] === $classId);
+        $attendanceRows = array_values(array_filter($data['attendance'] ?? [], function ($a) use ($studentId, $classId) {
+            return ($a['student_id'] ?? '') === $studentId && (!$classId || ($a['class_id'] ?? '') === $classId);
         }));
         $totalAtt = count($attendanceRows);
-        $presentAtt = count(array_filter($attendanceRows, fn ($a) => $a['status'] === 'Hadir'));
-        $attendanceRate = $totalAtt > 0 ? round(($presentAtt / $totalAtt) * 100, 1) : 100.0;
+        $presentAtt = count(array_filter($attendanceRows, fn ($a) => ($a['status'] ?? '') === 'Hadir'));
+        $attendanceRate = $totalAtt > 0 ? round(($presentAtt / $totalAtt) * 100, 1) : null;
 
         $participationRows = array_values(array_filter($data['participation'] ?? [], function ($p) use ($studentId, $classId) {
-            return $p['student_id'] === $studentId && (!$classId || $p['class_id'] === $classId);
+            return ($p['student_id'] ?? '') === $studentId && (!$classId || ($p['class_id'] ?? '') === $classId);
         }));
         $avgParticipation = count($participationRows) > 0
             ? round(array_sum(array_column($participationRows, 'score')) / count($participationRows), 1)
-            : 82.0;
+            : null;
 
-        $compositeIndex = round(($avgScore * 0.50) + ($attendanceRate * 0.25) + ($avgParticipation * 0.25), 1);
+        return $this->analytics->evaluate($avgScore, $attendanceRate, $avgParticipation);
+    }
 
-        if ($compositeIndex < 72 || $avgScore < 70 || $attendanceRate < 75) {
-            $level = 'Tinggi';
-            $badge = 'rose';
-        } elseif ($compositeIndex < 82 || $avgScore < 75 || $avgParticipation < 75) {
-            $level = 'Sedang';
-            $badge = 'amber';
-        } else {
-            $level = 'Rendah';
-            $badge = 'emerald';
+    /**
+     * Menyimpan atau memperbarui tepat satu data latih berlabel per report_id.
+     */
+    public function upsertLabeledTrainingSample(
+        array &$data,
+        string $reportId,
+        float $avgScore,
+        float $attendanceRate,
+        float $participationScore,
+        string $finalRiskLevel,
+        string $sourceAction
+    ): void {
+        if (!in_array($finalRiskLevel, RiskAnalyticsService::CLASSES, true)) {
+            return;
         }
+        $data['labeled_training_data'] = $data['labeled_training_data'] ?? [];
+        $entry = [
+            'report_id' => $reportId,
+            'avg_score' => round($avgScore, 2),
+            'attendance_rate' => round($attendanceRate, 2),
+            'participation_score' => round($participationScore, 2),
+            'final_risk_level' => $finalRiskLevel,
+            'source_action' => $sourceAction,
+            'updated_at' => Carbon::now()->toIso8601String(),
+        ];
+
+        foreach ($data['labeled_training_data'] as &$row) {
+            if (($row['report_id'] ?? '') === $reportId) {
+                $row = $entry;
+                unset($row);
+                return;
+            }
+        }
+        unset($row);
+
+        $data['labeled_training_data'][] = $entry;
+    }
+
+    public function getRiskModelBadgeData(array $data): array
+    {
+        $labeled = $data['labeled_training_data'] ?? [];
+        $summary = $this->analytics->summarizeTrainingData($labeled);
+        $mode = $this->analytics->getActiveModeInfo();
+        $badgeText = sprintf(
+            'Mode Aktif: %s | Data Latih: %d/%d (Rendah %d/%d, Sedang %d/%d, Tinggi %d/%d)',
+            $mode['method'],
+            $summary['total'],
+            $summary['min_total'],
+            $summary['counts']['Rendah'],
+            $summary['min_per_class'],
+            $summary['counts']['Sedang'],
+            $summary['min_per_class'],
+            $summary['counts']['Tinggi'],
+            $summary['min_per_class']
+        );
 
         return [
-            'avg_score' => $avgScore,
-            'attendance_rate' => $attendanceRate,
-            'participation_score' => $avgParticipation,
-            'composite_index' => $compositeIndex,
-            'risk_level' => $level,
-            'risk_badge' => $badge,
+            'method' => $mode['method'],
+            'model_version' => $mode['model_version'],
+            'active_rf' => $mode['active_rf'],
+            'summary' => $summary,
+            'badge_text' => $badgeText,
         ];
     }
 
@@ -292,8 +345,14 @@ class RuangSekolahStore
         string $actionSteps,
         string $goal,
         string $achievement,
-        string $riskLevel = 'Tinggi'
+        string $riskLevel = 'Tinggi',
+        ?array $riskEval = null
     ): void {
+        $eval = $riskEval ?? $this->evaluateStudentRisk($data, $studentId, $classId);
+        $systemRisk = in_array($eval['risk_level'] ?? '', RiskAnalyticsService::CLASSES, true)
+            ? $eval['risk_level']
+            : $riskLevel;
+
         $data['reports'][] = [
             'id' => 'rep_' . strtolower(Str::random(6)),
             'student_id' => $studentId,
@@ -304,6 +363,15 @@ class RuangSekolahStore
             'goal' => $goal,
             'achievement' => $achievement,
             'risk_level' => $riskLevel,
+            'system_risk_level' => $systemRisk,
+            'risk_score' => $eval['score'] ?? null,
+            'risk_method' => $eval['method'] ?? 'Fuzzy Mamdani',
+            'model_version' => $eval['model_version'] ?? RiskAnalyticsService::FUZZY_VERSION,
+            'input_snapshot' => [
+                'avg_score' => $eval['avg_score'] ?? null,
+                'attendance_rate' => $eval['attendance_rate'] ?? null,
+                'participation_score' => $eval['participation_score'] ?? null,
+            ],
             'teacher_note' => '',
             'status' => 'pending',
             'status_label' => 'Menunggu Tinjauan Guru',
@@ -354,117 +422,251 @@ class RuangSekolahStore
         return $result;
     }
 
-    public function buildSmartSchedule(array $data, string $studentId): array
+    public function resolveTaskProgress(?array $submission): int
     {
-        $grades = $this->getStudentGrades($data, $studentId);
+        if (!$submission) {
+            return 0;
+        }
+        if (isset($submission['progress']) && is_numeric($submission['progress'])) {
+            return max(0, min(100, (int) $submission['progress']));
+        }
+        return match ($submission['status'] ?? 'Belum Mulai') {
+            'Selesai' => 100,
+            'Dikerjakan' => 50,
+            default => 0,
+        };
+    }
+
+    /**
+     * Smart Scheduler berbasis SAW (Simple Additive Weighting) dengan bobot ROC:
+     * w1 = 0.61 (x1 = max(1, sisa hari), cost), w2 = 0.28 (x2 = weight 1-5, benefit), w3 = 0.11 (x3 = 100 - progres, benefit).
+     * Hanya tugas dengan progres < 100 yang dihitung.
+     */
+    public function buildSmartSchedule(array $data, string $studentId, ?Carbon $referenceDate = null): array
+    {
         $studentClasses = $this->getStudentClasses($data, $studentId);
         $classIds = array_column($studentClasses, 'id');
+        $classesById = [];
+        foreach ($studentClasses as $c) {
+            $classesById[$c['id']] = $c;
+        }
 
         $activities = array_values(array_filter(
             $data['schedules'] ?? [],
-            fn ($s) => $s['student_id'] === $studentId
+            fn ($s) => ($s['student_id'] ?? '') === $studentId
         ));
 
-        $progressByAsg = [];
+        $subByAsg = [];
         foreach ($data['submissions'] ?? [] as $sub) {
-            if ($sub['student_id'] === $studentId) {
-                $progressByAsg[$sub['assignment_id']] = $sub['status'] ?? 'Selesai';
+            if (($sub['student_id'] ?? '') === $studentId) {
+                $subByAsg[$sub['assignment_id']] = $sub;
             }
+        }
+
+        $today = ($referenceDate ? $referenceDate->copy() : Carbon::today())->startOfDay();
+        $candidates = [];
+
+        foreach ($data['assignments'] ?? [] as $a) {
+            if (!in_array($a['class_id'] ?? '', $classIds, true)) {
+                continue;
+            }
+            $sub = $subByAsg[$a['id']] ?? null;
+            $progress = $this->resolveTaskProgress($sub);
+            if ($progress >= 100) {
+                continue;
+            }
+
+            $due = Carbon::parse($a['due_date'] ?? $today->format('Y-m-d'))->startOfDay();
+            $daysLeft = (int) $today->diffInDays($due, false);
+            $x1 = max(1, $daysLeft); // cost; tugas terlambat = 1
+            $x2 = max(1, min(5, (int) ($a['weight'] ?? 3))); // benefit; bawaan 3
+            $x3 = 100 - $progress; // benefit; selalu >= 1
+
+            $statusLabel = $sub['status'] ?? ($progress === 0 ? 'Belum Mulai' : 'Dikerjakan');
+            $subject = $classesById[$a['class_id']]['subject'] ?? 'Umum';
+
+            $candidates[] = [
+                'assignment_id' => $a['id'],
+                'class_id' => $a['class_id'],
+                'subject' => $subject,
+                'title' => $a['title'],
+                'type' => $a['type'] ?? 'Tugas',
+                'due_date' => $a['due_date'] ?? '',
+                'weight' => $x2,
+                'progress' => $progress,
+                'status' => $statusLabel,
+                'days_left' => $daysLeft,
+                'x1' => $x1,
+                'x2' => $x2,
+                'x3' => $x3,
+            ];
         }
 
         $priorityTasks = [];
-        foreach ($grades as $g) {
-            if ((int) $g['score'] < (int) $g['kkm']) {
-                $gap = (int) $g['kkm'] - (int) $g['score'];
-                $priorityTasks[] = [
-                    'title' => "Remedial {$g['subject']}: {$g['assignment_title']}",
-                    'reason' => "Nilai {$g['score']} ({$gap} poin di bawah KKM {$g['kkm']}).",
-                    'slot' => 'Prioritas Utama • 35 menit hari ini',
-                    'priority' => 'Tinggi',
-                ];
-            }
-        }
+        if (!empty($candidates)) {
+            $minX1 = min(array_column($candidates, 'x1'));
+            $maxX2 = max(array_column($candidates, 'x2'));
+            $maxX3 = max(array_column($candidates, 'x3'));
 
-        $now = Carbon::now();
-        foreach ($data['assignments'] as $a) {
-            if (!in_array($a['class_id'], $classIds, true)) {
-                continue;
-            }
-            $st = $progressByAsg[$a['id']] ?? 'Belum Mulai';
-            if ($st !== 'Selesai') {
-                $daysLeft = (int) floor($now->diffInDays(Carbon::parse($a['due_date']), false));
-                $prio = $daysLeft <= 2 ? 'Tinggi' : 'Sedang';
-                $slotLabel = $daysLeft <= 2 ? 'Kerjakan Hari Ini • 45 menit' : "Jadwal Pekan Ini • Tenggat {$a['due_date']}";
-                $priorityTasks[] = [
-                    'title' => $a['title'],
-                    'reason' => "Status: {$st} • {$a['type']}",
-                    'slot' => $slotLabel,
+            foreach ($candidates as $c) {
+                $r1 = $minX1 / $c['x1'];
+                $r2 = $c['x2'] / $maxX2;
+                $r3 = $c['x3'] / $maxX3;
+                $v = round((0.61 * $r1) + (0.28 * $r2) + (0.11 * $r3), 4);
+                $prio = $v >= 0.75 ? 'Tinggi' : ($v >= 0.45 ? 'Sedang' : 'Rendah');
+                $dueNote = $c['days_left'] < 0
+                    ? 'Terlewat ' . abs($c['days_left']) . ' hari'
+                    : ($c['days_left'] === 0 ? 'Tenggat hari ini' : 'Sisa ' . $c['days_left'] . ' hari');
+                $slotLabel = $c['days_left'] <= 1
+                    ? 'Kerjakan Hari Ini • 45 menit'
+                    : ($c['days_left'] <= 3 ? 'Prioritas Pekan Ini • 40 menit' : "Jadwal Pekan Ini • {$dueNote}");
+
+                $priorityTasks[] = array_merge($c, [
+                    'r1' => round($r1, 4),
+                    'r2' => round($r2, 4),
+                    'r3' => round($r3, 4),
+                    'saw_score' => $v,
+                    'saw_label' => 'Skor SAW: ' . number_format($v, 2, '.', ''),
                     'priority' => $prio,
-                ];
+                    'reason' => "Bobot {$c['weight']}/5 • Progres {$c['progress']}% • {$dueNote}",
+                    'slot' => $slotLabel,
+                ]);
             }
+
+            usort($priorityTasks, function ($a, $b) {
+                $cmp = $b['saw_score'] <=> $a['saw_score'];
+                if ($cmp !== 0) {
+                    return $cmp;
+                }
+                $dCmp = $a['x1'] <=> $b['x1'];
+                return $dCmp !== 0 ? $dCmp : ($b['x2'] <=> $a['x2']);
+            });
         }
 
         return [
-            'priority' => array_slice($priorityTasks, 0, 5),
+            'priority' => $priorityTasks,
             'activities' => $activities,
         ];
     }
 
-    public function buildDynamicParentNudges(array $data, string $studentId, array $visibleReports): array
+    /**
+     * Parent Nudge berbasis Forward Chaining (5 aturan deterministik, bukan LLM).
+     * Laporan pending dan cancelled tidak pernah boleh memengaruhi nudge.
+     */
+    public function buildDynamicParentNudges(array $data, string $studentId, array $visibleReports, ?Carbon $referenceDate = null): array
     {
-        $risk = $this->evaluateStudentRisk($data, $studentId);
-        $grades = $this->getStudentGrades($data, $studentId);
-        $doneKeys = $data['parent_nudge_done'][$studentId] ?? [];
+        // Pertahanan berlapis: hanya terima laporan approved, adjusted, atau escalated
+        $allowedStatuses = ['approved', 'adjusted', 'escalated'];
+        $safeReports = array_values(array_filter(
+            $visibleReports,
+            fn ($r) => ($r['student_id'] ?? $studentId) === $studentId && in_array($r['status'] ?? '', $allowedStatuses, true)
+        ));
+        usort($safeReports, fn ($a, $b) => strcmp(
+            $b['verified_at'] ?? $b['escalated_at'] ?? $b['created_at'] ?? '',
+            $a['verified_at'] ?? $a['escalated_at'] ?? $a['created_at'] ?? ''
+        ));
 
+        // Fakta 1: risk_level HANYA dari laporan visible (approved/adjusted/escalated)
+        $latestReport = $safeReports[0] ?? null;
+        $riskLevel = $latestReport['risk_level'] ?? null;
+
+        // Fakta 2: attendance_rate (non-risiko, langsung dari catatan kehadiran)
+        $attRows = array_values(array_filter($data['attendance'] ?? [], fn ($a) => ($a['student_id'] ?? '') === $studentId));
+        $attTotal = count($attRows);
+        $attPresent = count(array_filter($attRows, fn ($a) => ($a['status'] ?? '') === 'Hadir'));
+        $attendanceRate = $attTotal > 0 ? round(($attPresent / $attTotal) * 100, 1) : null;
+
+        // Fakta 3: has_unverified_report (ada laporan escalated)
+        $escalatedReports = array_values(array_filter($safeReports, fn ($r) => ($r['status'] ?? '') === 'escalated'));
+        $hasUnverifiedReport = count($escalatedReports) > 0;
+
+        // Fakta 4: urgent_unfinished_tasks (progres < 100 dan tenggat <= 2 hari)
+        $schedule = $this->buildSmartSchedule($data, $studentId, $referenceDate);
+        $urgentTasks = array_values(array_filter(
+            $schedule['priority'],
+            fn ($t) => ($t['days_left'] ?? 99) <= 2
+        ));
+
+        // Fakta 5: below_kkm_grades (non-risiko)
+        $grades = $this->getStudentGrades($data, $studentId);
+        $belowKkmGrades = array_values(array_filter($grades, fn ($g) => (int) ($g['score'] ?? 0) < (int) ($g['kkm'] ?? 75)));
+
+        $doneKeys = $data['parent_nudge_done'][$studentId] ?? [];
         $nudges = [];
 
-        foreach ($visibleReports as $rep) {
-            if (($rep['risk_level'] ?? '') === 'Tinggi' || !$rep['parent_acknowledged']) {
-                $key = 'rep_' . $rep['id'];
-                $nudges[] = [
-                    'key' => $key,
-                    'tag' => 'Tindak Lanjut Laporan',
-                    'title' => $rep['title'],
-                    'detail' => $rep['action_steps'],
-                    'done' => in_array($key, $doneKeys, true),
-                ];
-            }
-        }
-
-        foreach ($grades as $g) {
-            if ((int) $g['score'] < (int) $g['kkm']) {
-                $key = 'kkm_' . $g['assignment_id'];
-                $nudges[] = [
-                    'key' => $key,
-                    'tag' => 'Dukungan Nilai KKM',
-                    'title' => "Dampingi latihan {$g['subject']} (Nilai {$g['score']}/{$g['kkm']})",
-                    'detail' => "Ajak anak berdiskusi ringan selama 25-30 menit mengenai materi {$g['assignment_title']} tanpa menekan angka nilai.",
-                    'done' => in_array($key, $doneKeys, true),
-                ];
-            }
-        }
-
-        if ($risk['attendance_rate'] < 90) {
-            $key = 'att_check_' . $studentId;
+        // Aturan 1: Risiko Tinggi DAN kehadiran < 80
+        if ($riskLevel === 'Tinggi' && $attendanceRate !== null && $attendanceRate < 80.0) {
+            $key = 'fc_high_risk_att_' . $studentId;
             $nudges[] = [
                 'key' => $key,
-                'tag' => 'Pemantauan Kehadiran',
-                'title' => "Evaluasi rutinitas kehadiran ({$risk['attendance_rate']}%)",
-                'detail' => 'Pastikan jadwal istirahat malam anak teratur agar tetap bugar dan hadir tepat waktu di SMK 1.',
+                'rule' => 'R1',
+                'tag' => 'Prioritas Risiko & Kehadiran',
+                'is_temporary' => false,
+                'title' => "Tanyakan kendala kehadiran anak ({$attendanceRate}%) dan hubungi wali kelas",
+                'detail' => 'Status risiko anak tergolong Tinggi dengan kehadiran di bawah 80%. Diskusikan kendala anak di rumah dan segera koordinasikan dengan wali kelas.',
                 'done' => in_array($key, $doneKeys, true),
             ];
-        } else {
+        }
+
+        // Aturan 2: Ada tugas belum selesai dengan tenggat <= 2 hari
+        if (count($urgentTasks) > 0) {
+            $key = 'fc_urgent_tasks_' . $studentId;
+            $taskTitles = implode(', ', array_map(fn ($t) => $t['title'], array_slice($urgentTasks, 0, 2)));
+            $nudges[] = [
+                'key' => $key,
+                'rule' => 'R2',
+                'tag' => 'Tenggat Mendesak',
+                'is_temporary' => false,
+                'title' => 'Dampingi anak menyusun jadwal pengerjaan hari ini (' . count($urgentTasks) . ' tugas)',
+                'detail' => "Terdapat tugas belum selesai dengan tenggat <= 2 hari: {$taskTitles}.",
+                'done' => in_array($key, $doneKeys, true),
+            ];
+        }
+
+        // Aturan 3: Laporan escalated (> 48 jam)
+        if ($hasUnverifiedReport) {
+            $firstEsc = $escalatedReports[0];
+            $key = 'fc_escalated_' . ($firstEsc['id'] ?? $studentId);
+            $nudges[] = [
+                'key' => $key,
+                'rule' => 'R3',
+                'tag' => 'Saran Sementara (Belum Diverifikasi Guru)',
+                'is_temporary' => true,
+                'title' => 'Saran Sementara (Belum Diverifikasi Guru): Konfirmasi ke guru pengampu',
+                'detail' => "Laporan \"{$firstEsc['title']}\" diteruskan otomatis setelah 48 jam. Mohon konfirmasi langsung kepada guru untuk memastikan tindak lanjut terbaik.",
+                'done' => in_array($key, $doneKeys, true),
+            ];
+        }
+
+        // Aturan 4: Ada nilai di bawah KKM
+        foreach ($belowKkmGrades as $g) {
+            $key = 'kkm_' . $g['assignment_id'];
+            $nudges[] = [
+                'key' => $key,
+                'rule' => 'R4',
+                'tag' => 'Dukungan Nilai KKM',
+                'is_temporary' => false,
+                'title' => "Dampingi latihan {$g['subject']} (Nilai {$g['score']}/{$g['kkm']})",
+                'detail' => "Ajak anak berdiskusi ringan selama 25-30 menit mengenai materi {$g['assignment_title']} tanpa menekan angka nilai.",
+                'done' => in_array($key, $doneKeys, true),
+            ];
+        }
+
+        // Aturan 5: Kehadiran >= 90
+        if ($attendanceRate !== null && $attendanceRate >= 90.0) {
             $key = 'att_praise_' . $studentId;
             $nudges[] = [
                 'key' => $key,
+                'rule' => 'R5',
                 'tag' => 'Apresiasi Disiplin',
-                'title' => "Berikan apresiasi kehadiran disiplin ({$risk['attendance_rate']}%)",
-                'detail' => 'Sampaikan rasa bangga atas kedisiplinan anak mengikuti pelajaran minggu ini untuk menjaga semangat belajarnya.',
+                'is_temporary' => false,
+                'title' => "Berikan apresiasi disiplin kehadiran ({$attendanceRate}%)",
+                'detail' => 'Sampaikan rasa bangga atas kedisiplinan anak mengikuti pelajaran untuk menjaga semangat belajarnya.',
                 'done' => in_array($key, $doneKeys, true),
             ];
         }
 
-        return array_slice($nudges, 0, 4);
+        return $nudges;
     }
 
     private function defaultData(): array
@@ -612,6 +814,7 @@ class RuangSekolahStore
                 'type' => 'Kuis',
                 'due_date' => $now->copy()->subDays(8)->format('Y-m-d'),
                 'kkm' => 75,
+                'weight' => 2,
                 'description' => 'Selesaikan 10 soal penerapan garis, bidang, ruang, dan keseimbangan.',
                 'created_at' => $now->copy()->subDays(14)->toIso8601String(),
             ],
@@ -622,6 +825,7 @@ class RuangSekolahStore
                 'type' => 'Ujian',
                 'due_date' => $now->copy()->subDays(3)->format('Y-m-d'),
                 'kkm' => 75,
+                'weight' => 5,
                 'description' => 'Rancang poster informasi sekolah dengan hierarki tipografi yang tepat.',
                 'created_at' => $now->copy()->subDays(10)->toIso8601String(),
             ],
@@ -632,6 +836,7 @@ class RuangSekolahStore
                 'type' => 'Tugas',
                 'due_date' => $now->copy()->addDays(2)->format('Y-m-d'),
                 'kkm' => 75,
+                'weight' => 4,
                 'description' => 'Buat poster kampanye literasi digital menggunakan layout grid.',
                 'created_at' => $now->copy()->subDays(2)->toIso8601String(),
             ],
@@ -642,6 +847,7 @@ class RuangSekolahStore
                 'type' => 'Kuis',
                 'due_date' => $now->copy()->subDays(7)->format('Y-m-d'),
                 'kkm' => 75,
+                'weight' => 2,
                 'description' => 'Pahami perbedaan mode warna CMYK/RGB serta DPI untuk cetak dan web.',
                 'created_at' => $now->copy()->subDays(13)->toIso8601String(),
             ],
@@ -652,6 +858,7 @@ class RuangSekolahStore
                 'type' => 'Praktikum',
                 'due_date' => $now->copy()->subDays(3)->format('Y-m-d'),
                 'kkm' => 75,
+                'weight' => 4,
                 'description' => 'Tracing objek menggunakan Pen Tool dan pewarnaan gradasi.',
                 'created_at' => $now->copy()->subDays(9)->toIso8601String(),
             ],
@@ -662,6 +869,7 @@ class RuangSekolahStore
                 'type' => 'Ujian',
                 'due_date' => $now->copy()->addDays(4)->format('Y-m-d'),
                 'kkm' => 75,
+                'weight' => 5,
                 'description' => 'Seleksi objek, masking, dan penyesuaian kontras warna.',
                 'created_at' => $now->copy()->subDays(1)->toIso8601String(),
             ],
@@ -1198,6 +1406,7 @@ class RuangSekolahStore
                         'type' => $tk['type'],
                         'due_date' => $dueDate,
                         'kkm' => 75,
+                        'weight' => match ($tk['type']) { 'Ujian' => 5, 'Praktikum' => 4, 'Tugas' => 3, default => 2 },
                         'description' => "Kerjakan {$tk['title']} ({$t['subject']}) sesuai panduan kelas.",
                         'created_at' => $now->copy()->subDays(abs($tk['due_offset']) + 4)->toIso8601String(),
                     ];
@@ -1366,6 +1575,7 @@ class RuangSekolahStore
             'reflections' => $reflections,
             'schedules' => $schedules,
             'reports' => $reports,
+            'labeled_training_data' => [],
             'parent_nudge_done' => [
                 's_dimas01' => [],
             ],

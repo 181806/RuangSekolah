@@ -216,8 +216,10 @@
                                 <div class="flex flex-wrap items-center justify-between gap-2">
                                     <h2 class="rs-card-title">Status Perkembangan Anak</h2>
                                     @if ($featuredReport)
-                                        @if (($featuredReport['status'] ?? '') === 'approved')
-                                            <span class="rs-badge rs-badge-success">Terverifikasi Guru</span>
+                                        @if (in_array($featuredReport['status'] ?? '', ['approved', 'adjusted'], true))
+                                            <span class="rs-badge rs-badge-success">
+                                                {{ ($featuredReport['status'] ?? '') === 'adjusted' ? 'Terverifikasi Guru (Disesuaikan)' : 'Terverifikasi Guru' }}
+                                            </span>
                                         @else
                                             <span class="rs-badge rs-badge-danger">Belum Diverifikasi Guru</span>
                                         @endif
@@ -279,6 +281,11 @@
                                                     @endif
                                                 </span>
                                                 <div class="min-w-0 flex-1">
+                                                    @if (!empty($ndg['is_temporary']))
+                                                        <span class="inline-flex items-center rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-semibold text-rose-700 mb-1">
+                                                            Saran Sementara (Belum Diverifikasi Guru)
+                                                        </span>
+                                                    @endif
                                                     <div class="text-sm font-semibold {{ $done ? 'line-through text-slate-400' : 'text-slate-800' }} line-clamp-1" title="{{ $ndg['title'] }}">
                                                         {{ $ndg['title'] }}
                                                     </div>
@@ -428,13 +435,14 @@
                             @php
                                 $rSubj = $rep['subject'] ?? 'Umum';
                                 $rPal = $getPal($rSubj);
-                                $isApproved = ($rep['status'] ?? '') === 'approved';
+                                $isApproved = in_array($rep['status'] ?? '', ['approved', 'adjusted'], true);
+                                $repFilterStatus = $isApproved ? 'approved' : ($rep['status'] ?? '');
                                 $isHighlighted = !empty($highlightReportId) && $highlightReportId === ($rep['id'] ?? '');
                                 $rDate = \Carbon\Carbon::parse($rep['effective_at'] ?? $rep['created_at'] ?? now())->locale('id')->translatedFormat('d M Y');
                                 $msg = $rep['message'] ?? '';
                             @endphp
                             <article id="report-card-{{ $rep['id'] }}"
-                                     data-report-card data-subject="{{ $rSubj }}" data-status="{{ $rep['status'] ?? '' }}"
+                                     data-report-card data-subject="{{ $rSubj }}" data-status="{{ $repFilterStatus }}"
                                      class="rounded-3xl bg-white border border-slate-200/70 rs-shadow-soft p-5 sm:p-6 space-y-4 {{ $isHighlighted ? 'ring-2 ring-[#1769AA]' : '' }}">
                                 <div class="flex flex-wrap items-start justify-between gap-3">
                                     <div class="space-y-1.5 min-w-0">
@@ -446,7 +454,7 @@
                                         <h3 class="rs-card-title text-base sm:text-lg">{{ $rep['title'] ?? 'Laporan Analisis' }}</h3>
                                     </div>
                                     <span class="rs-badge {{ $isApproved ? 'rs-badge-success' : 'rs-badge-danger' }}">
-                                        {{ $isApproved ? 'Terverifikasi Guru' : 'Belum Diverifikasi Guru' }}
+                                        {{ ($rep['status'] ?? '') === 'adjusted' ? 'Terverifikasi Guru (Disesuaikan)' : ($isApproved ? 'Terverifikasi Guru' : 'Belum Diverifikasi Guru') }}
                                     </span>
                                 </div>
 

@@ -76,7 +76,8 @@
     $heatClass = fn ($lvl) => match ($lvl) {
         'Tinggi' => 'rs-heat-high',
         'Sedang' => 'rs-heat-warn',
-        default => 'rs-heat-safe',
+        'Rendah' => 'rs-heat-safe',
+        default => 'bg-slate-200 text-slate-600',
     };
 
     $attBadge = fn ($s) => match ($s) {
@@ -224,6 +225,12 @@
 
             {{-- ============ 1. BERANDA ============ --}}
             <section data-tab-panel="teacher" data-tab="overview" class="space-y-5 {{ $activeTab === 'overview' ? '' : 'hidden' }}">
+                @if (!empty($riskModelBadge['badge_text']))
+                    <div class="rounded-2xl bg-[#EAF4FF]/70 border border-[#BFDBFE] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span class="font-semibold text-[#1769AA] num">{{ $riskModelBadge['badge_text'] }}</span>
+                        <span class="text-slate-500">Versi: <span class="num text-slate-700">{{ $riskModelBadge['model_version'] ?? '' }}</span></span>
+                    </div>
+                @endif
                 @if ($pendingCount > 0)
                     <div class="bg-[#FFFBEB] border border-[#F7C95C] rounded-2xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div class="flex items-center gap-3 min-w-0">
@@ -514,6 +521,12 @@
 
             {{-- ============ 2. VERIFIKASI RISIKO ============ --}}
             <section data-tab-panel="teacher" data-tab="verification" class="space-y-5 {{ $activeTab === 'verification' ? '' : 'hidden' }}">
+                @if (!empty($riskModelBadge['badge_text']))
+                    <div class="rounded-2xl bg-[#EAF4FF]/70 border border-[#BFDBFE] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span class="font-semibold text-[#1769AA] num">{{ $riskModelBadge['badge_text'] }}</span>
+                        <span class="text-slate-500">Versi: <span class="num text-slate-700">{{ $riskModelBadge['model_version'] ?? '' }}</span></span>
+                    </div>
+                @endif
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div class="flex items-center gap-2.5">
                         <h2 class="rs-card-title">Antrean Verifikasi</h2>
@@ -562,13 +575,15 @@
                                         $hoursRem > 0 ? ('Sisa ' . $hoursRem . ' jam') : 'Batas 48 jam habis',
                                     ],
                                     'escalated' => ['rs-badge-danger', 'Belum Diverifikasi Guru'],
+                                    'adjusted' => ['rs-badge-success', 'Terverifikasi Guru (Disesuaikan)'],
                                     'approved' => ['rs-badge-success', 'Terverifikasi Guru'],
                                     default => ['rs-badge-neutral', 'Dibatalkan'],
                                 };
+                                $filterGroup = $status === 'adjusted' ? 'approved' : $status;
                             @endphp
                             <li class="p-4 sm:p-5 space-y-2.5 {{ $status === 'escalated' ? 'bg-[#FFF1F2]/40' : '' }}"
                                 data-report-item
-                                data-status="{{ $status }}"
+                                data-status="{{ $filterGroup }}"
                                 data-name="{{ mb_strtolower(($rep['student_name'] ?? '') . ' ' . ($rep['title'] ?? '')) }}">
                                 <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
                                     <div class="min-w-0">
@@ -614,28 +629,54 @@
                                             <input type="hidden" name="action" value="approve">
                                             <button type="submit" class="rs-btn rs-btn-success rs-btn-sm">Setujui</button>
                                         </form>
-                                        <button type="button" onclick="document.getElementById('adj-{{ $rep['id'] }}').classList.toggle('hidden')" class="rs-btn rs-btn-warning rs-btn-sm">Sesuaikan</button>
-                                        <form action="{{ route('teacher.reports.action', $rep['id']) }}" method="POST">
-                                            @csrf
-                                            <input type="hidden" name="action" value="cancel">
-                                            <button type="submit" class="rs-btn rs-btn-danger rs-btn-sm">Batalkan</button>
-                                        </form>
+                                        <button type="button" onclick="document.getElementById('adj-{{ $rep['id'] }}').classList.toggle('hidden'); document.getElementById('cnl-{{ $rep['id'] }}').classList.add('hidden')" class="rs-btn rs-btn-warning rs-btn-sm">Sesuaikan</button>
+                                        <button type="button" onclick="document.getElementById('cnl-{{ $rep['id'] }}').classList.toggle('hidden'); document.getElementById('adj-{{ $rep['id'] }}').classList.add('hidden')" class="rs-btn rs-btn-danger rs-btn-sm">Batalkan</button>
                                     </div>
 
                                     <form id="adj-{{ $rep['id'] }}" action="{{ route('teacher.reports.action', $rep['id']) }}" method="POST" class="hidden p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
                                         @csrf
                                         <input type="hidden" name="action" value="adjust">
                                         <div>
+                                            <label class="rs-label block mb-1">Tingkat Risiko Akhir (Wajib)</label>
+                                            <select name="final_risk_level" required class="rs-input">
+                                                @foreach (['Rendah', 'Sedang', 'Tinggi'] as $rl)
+                                                    <option value="{{ $rl }}" {{ ($rep['risk_level'] ?? '') === $rl ? 'selected' : '' }}>Risiko {{ $rl }}</option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+                                        <div>
                                             <label class="rs-label block mb-1">Langkah Tindak Lanjut</label>
                                             <textarea name="action_steps" rows="2" class="rs-input">{{ $rep['action_steps'] ?? '' }}</textarea>
                                         </div>
                                         <div>
-                                            <label class="rs-label block mb-1">Catatan Guru</label>
-                                            <textarea name="teacher_note" rows="2" placeholder="Tambahkan catatan penyesuaian..." class="rs-input"></textarea>
+                                            <label class="rs-label block mb-1">Catatan Guru (Wajib)</label>
+                                            <textarea name="teacher_note" rows="2" required placeholder="Tuliskan alasan penyesuaian tingkat risiko dan catatan guru..." class="rs-input">{{ $rep['teacher_note'] ?? '' }}</textarea>
                                         </div>
                                         <div class="flex items-center gap-2">
                                             <button type="submit" class="rs-btn rs-btn-primary rs-btn-sm">Simpan &amp; Teruskan</button>
                                             <button type="button" onclick="document.getElementById('adj-{{ $rep['id'] }}').classList.add('hidden')" class="rs-btn rs-btn-ghost rs-btn-sm">Tutup</button>
+                                        </div>
+                                    </form>
+
+                                    <form id="cnl-{{ $rep['id'] }}" action="{{ route('teacher.reports.action', $rep['id']) }}" method="POST" class="hidden p-3.5 rounded-xl bg-rose-50/60 border border-rose-200/80 space-y-2.5">
+                                        @csrf
+                                        <input type="hidden" name="action" value="cancel">
+                                        <div>
+                                            <label class="rs-label block mb-1">Tingkat Risiko Pengganti (Opsional — hanya jika ingin masuk data latih)</label>
+                                            <select name="override_risk_level" class="rs-input">
+                                                <option value="">Jangan simpan ke data latih</option>
+                                                <option value="Rendah">Risiko Rendah</option>
+                                                <option value="Sedang">Risiko Sedang</option>
+                                                <option value="Tinggi">Risiko Tinggi</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label class="rs-label block mb-1">Alasan Pembatalan (Opsional)</label>
+                                            <input type="text" name="teacher_note" placeholder="Contoh: Siswa sudah menyelesaikan remedial..." class="rs-input">
+                                        </div>
+                                        <div class="flex items-center gap-2">
+                                            <button type="submit" class="rs-btn rs-btn-danger rs-btn-sm">Konfirmasi Batalkan</button>
+                                            <button type="button" onclick="document.getElementById('cnl-{{ $rep['id'] }}').classList.add('hidden')" class="rs-btn rs-btn-ghost rs-btn-sm">Tutup</button>
                                         </div>
                                     </form>
                                 @endif
@@ -1138,13 +1179,22 @@
                 @foreach ($classes as $cls)<option value="{{ $cls['id'] }}">{{ $cls['name'] }}</option>@endforeach
             </select>
             <input type="text" name="title" required placeholder="Judul tugas / ujian" class="rs-input">
-            <div class="grid grid-cols-3 gap-2">
+            <div class="grid grid-cols-2 gap-2">
                 <select name="type" class="rs-input">
                     <option value="Tugas">Tugas</option>
                     <option value="Kuis">Kuis</option>
                     <option value="Praktikum">Praktikum</option>
                     <option value="Ujian">Ujian</option>
                 </select>
+                <select name="weight" class="rs-input" title="Bobot Tugas untuk Smart Scheduler (SAW + ROC)">
+                    <option value="1">Bobot 1 (Ringan)</option>
+                    <option value="2">Bobot 2</option>
+                    <option value="3" selected>Bobot 3 (Standar)</option>
+                    <option value="4">Bobot 4</option>
+                    <option value="5">Bobot 5 (Sangat Penting)</option>
+                </select>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
                 <input type="date" name="due_date" required value="{{ now()->addDays(4)->format('Y-m-d') }}" class="rs-input num">
                 <input type="number" name="kkm" value="{{ $kkm }}" required class="rs-input num" title="KKM">
             </div>
